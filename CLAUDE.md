@@ -63,7 +63,8 @@ src/common/     seeding, io (atomic + cached), paths (Drive, resumable runs), gp
 src/compander/  D1: curves (operator + baselines), quantize (encode/decode/D(g)), raw (NEF -> 4 planes),
                 isp (fixed differentiable ISP), unprocess (synthetic RAW fallback), pascalraw (data),
                 criteria.py (Go/No-Go decision)
-src/lcpf/       D2 operator + criteria.py (Go/No-Go decision)
+src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform), data (benchmarks,
+                prompt, letter parser, image cache), criteria.py (Go/No-Go decision)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
 scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py
 tests/          pytest, CPU only
@@ -81,6 +82,16 @@ Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev
   are gone (HTTP 410) and no official split ships with the annotations, so the 300 calibration +
   300 test split is a fixed-seed random selection (`split.json`). Annotation boxes are in the
   600x400 (10x downscaled) frame and must be rescaled to the RAW frame.
+- **CV-Bench**: HF `nyu-visionx/CV-Bench`, config `2D`, pinned revision in `src/lcpf/data.py`
+  (650 Relation + 788 Count; we sample 300 + 300 with a fixed seed).
+- **What'sUp**: official Drive IDs from the authors' loader (github.com/amitakamath/whatsup_vlms).
+  Left/right pool = Controlled_A (206) + Controlled_B (204) + COCO_QA_two_obj (279, images from
+  images.cocodataset.org) = 689; we sample 300 left + 300 right. The first caption is always the
+  correct one in the raw JSON, so options are shuffled per item (fixed seed).
+- **Fisheye framing**: the spec's corner-to-corner equidistant warp at θ_max = 80° keeps only ~30% of
+  the source image (mid-edges are cropped). `EquidistantFisheye.from_size(..., framing="contain")` keeps
+  all content with black corners. The default is the spec ("corner"); which one the main test uses must
+  be decided explicitly and recorded in the summary.
 - Datasets live under `/content/drive/MyDrive/thesis_smoketests/data/` (`src.common.paths.DATA_ROOT`).
 
 ## Coding rules

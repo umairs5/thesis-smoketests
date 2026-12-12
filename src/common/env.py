@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import platform
 import subprocess
 import sys
@@ -18,7 +19,11 @@ LOGGED_PACKAGES = (
     "accelerate",
     "qwen-vl-utils",
     "rawpy",
+    "datasets",
+    "huggingface-hub",
 )
+# Logged by module __version__ (the distribution name varies on Colab, e.g. opencv-*).
+LOGGED_MODULES = ("cv2",)
 
 
 def package_versions(packages: tuple[str, ...] | list[str]) -> dict[str, str]:
@@ -26,11 +31,19 @@ def package_versions(packages: tuple[str, ...] | list[str]) -> dict[str, str]:
     return {name: metadata.version(name) for name in packages}
 
 
-def collect_env(packages: tuple[str, ...] | list[str] = LOGGED_PACKAGES) -> dict[str, object]:
+def module_versions(modules: tuple[str, ...] | list[str]) -> dict[str, str]:
+    """`__version__` of each module. Raises ImportError if one is missing."""
+    return {name: str(importlib.import_module(name).__version__) for name in modules}
+
+
+def collect_env(
+    packages: tuple[str, ...] | list[str] = LOGGED_PACKAGES,
+    modules: tuple[str, ...] | list[str] = LOGGED_MODULES,
+) -> dict[str, object]:
     return {
         "python": sys.version.split()[0],
         "platform": platform.platform(),
-        "packages": package_versions(packages),
+        "packages": {**package_versions(packages), **module_versions(modules)},
     }
 
 

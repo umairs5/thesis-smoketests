@@ -1,11 +1,14 @@
 # Installed by cell 1 of every notebook on Colab.
 #
 # Pinned here: everything this repo adds on top of the Colab image.
-# NOT reinstalled: torch, torchvision, numpy, scipy, pillow. These come with the
+# NOT reinstalled: torch, torchvision, numpy, scipy, pillow, opencv. These come with the
 # Colab image and are built against its CUDA; reinstalling them costs ~2 GB per
 # session and can break the preinstalled stack. Their exact versions are logged
 # into every run's env.json and final JSON summary instead.
 transformers==4.57.6
+huggingface-hub==0.36.2  # transformers 4.57.x requires <1.0
 accelerate==1.11.0
 qwen-vl-utils==0.0.14
 rawpy==0.28.0
+datasets==4.8.5
+gdown==5.2.0
