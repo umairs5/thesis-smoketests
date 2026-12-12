@@ -9,7 +9,8 @@ from typing import Any, Literal
 from src.common.io import save_json
 from src.common.paths import SUMMARY_FILE
 
-Verdict = Literal["GO", "NO-GO"]
+Verdict = Literal["STRONG-GO", "GO", "BORDERLINE", "NO-GO"]
+VERDICTS = ("STRONG-GO", "GO", "BORDERLINE", "NO-GO")
 SUMMARY_MARKER = "THESIS_SUMMARY"  # first key of the printed JSON, used to find it
 
 
@@ -21,8 +22,8 @@ def build_summary(
     verdict_reason: str,
     env: dict[str, Any],
 ) -> dict[str, Any]:
-    if verdict not in ("GO", "NO-GO"):
-        raise ValueError(f"verdict must be 'GO' or 'NO-GO', got {verdict!r}")
+    if verdict not in VERDICTS:
+        raise ValueError(f"verdict must be one of {VERDICTS}, got {verdict!r}")
     return {
         SUMMARY_MARKER: 1,
         "exp": exp,

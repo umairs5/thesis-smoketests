@@ -29,6 +29,9 @@ class BootstrapCI:
     alpha: float
     n_resamples: int
 
+    def as_dict(self) -> dict[str, float]:
+        return {"point": self.point, "ci_low": self.low, "ci_high": self.high}
+
 
 def mcnemar(
     a_correct: np.ndarray,
@@ -82,6 +85,28 @@ def _percentile_ci(point: float, boot: np.ndarray, alpha: float) -> BootstrapCI:
     return BootstrapCI(float(point), float(low), float(high), alpha, len(boot))
 
 
+def bootstrap_statistic_ci(
+    arrays: tuple[np.ndarray, ...],
+    statistic: Callable[..., np.ndarray],
+    n_resamples: int = 10_000,
+    alpha: float = 0.05,
+    seed: int = 0,
+    chunk: int = 1_000,
+) -> BootstrapCI:
+    """Percentile bootstrap CI for any statistic of item-aligned arrays (rows = items).
+
+    `statistic(*resampled)` receives each array with a leading resample axis, shape
+    (B, n, ...), and must return shape (B,). Items are resampled jointly across arrays.
+    """
+    arrs = tuple(np.asarray(a, dtype=np.float64) for a in arrays)
+    n = len(arrs[0])
+    if n == 0 or any(len(a) != n for a in arrs):
+        raise ValueError(f"need non-empty arrays with equal length, got {[a.shape for a in arrs]}")
+    point = float(statistic(*(a[None] for a in arrs))[0])
+    boot = _resample_stats(arrs, statistic, n_resamples, seed, chunk)
+    return _percentile_ci(point, boot, alpha)
+
+
 def bootstrap_ci(
     values: np.ndarray,
     statistic: Statistic = np.mean,
@@ -92,10 +117,9 @@ def bootstrap_ci(
 ) -> BootstrapCI:
     """Percentile bootstrap CI for statistic(values) over items (axis 0)."""
     x = np.asarray(values, dtype=np.float64)
-    if x.ndim != 1 or len(x) == 0:
-        raise ValueError(f"need a non-empty 1-D array, got shape {x.shape}")
-    boot = _resample_stats((x,), lambda r: statistic(r, axis=1), n_resamples, seed, chunk)
-    return _percentile_ci(float(statistic(x)), boot, alpha)
+    if x.ndim != 1:
+        raise ValueError(f"need a 1-D array, got shape {x.shape}")
+    return bootstrap_statistic_ci((x,), lambda r: statistic(r, axis=1), n_resamples, alpha, seed, chunk)
 
 
 def paired_bootstrap_diff_ci(
@@ -110,13 +134,13 @@ def paired_bootstrap_diff_ci(
     """Percentile bootstrap CI for statistic(a) - statistic(b), resampling items jointly."""
     x = np.asarray(a, dtype=np.float64)
     y = np.asarray(b, dtype=np.float64)
-    if x.shape != y.shape or x.ndim != 1 or len(x) == 0:
-        raise ValueError(f"need equal-length non-empty 1-D arrays, got {x.shape} and {y.shape}")
-    boot = _resample_stats(
+    if x.shape != y.shape or x.ndim != 1:
+        raise ValueError(f"need equal-length 1-D arrays, got {x.shape} and {y.shape}")
+    return bootstrap_statistic_ci(
         (x, y),
         lambda rx, ry: statistic(rx, axis=1) - statistic(ry, axis=1),
         n_resamples,
+        alpha,
         seed,
         chunk,
     )
-    return _percentile_ci(float(statistic(x) - statistic(y)), boot, alpha)

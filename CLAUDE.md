@@ -62,11 +62,14 @@ fixed evaluation instrument. No heuristic thresholds between models.**
 src/common/     seeding, io (atomic + cached), paths (Drive, resumable runs), gpu, env, stats, summary
 src/compander/  D1: curves (operator + baselines), quantize (encode/decode/D(g)), raw (NEF -> 4 planes),
                 isp (fixed differentiable ISP), unprocess (synthetic RAW fallback), pascalraw (data),
+                records (ImageRecord on the integer code grid), sensitivity (DINOv2 + Hutchinson probes),
+                evaluate (curve sets, code LUTs, metrics), pipeline (per-image steps), plots,
                 criteria.py (Go/No-Go decision)
 src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform), data (benchmarks,
                 prompt, letter parser, image cache), criteria.py (Go/No-Go decision)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
 scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py
+scripts/notebook_cells/  stage cells per notebook (percent format), compiled into notebooks/*.ipynb
 tests/          pytest, CPU only
 results/        downloaded run summaries (JSON)
 ```
@@ -104,8 +107,12 @@ Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev
 - Every new pure function gets a CPU unit test with tiny inputs.
 - Notebook stage cells stay thin: they call `src/` functions, cache results, and put headline
   numbers into `METRICS`.
-- Change cell 1 only via `scripts/build_notebooks.py` (then `--force` regenerate). A test checks
-  the notebooks against the template.
+- Edit notebooks only via `scripts/build_notebooks.py` (cell 1, config) and
+  `scripts/notebook_cells/<notebook>.py` (stage cells), then `python scripts/build_notebooks.py --force`.
+  A test checks the .ipynb files against these sources; `tests/test_notebook01_dry_run.py` executes
+  notebook 01 end to end on CPU with a stand-in encoder.
+- Feature-space instruments run in fp32 with TF32 off (small MSEs at high bit depth would otherwise sit
+  on a bf16/TF32 noise floor); the GPU dtype from cell 1 is for large models (Qwen).
 - Statistics: paired tests on the same items (`src.common.stats.mcnemar`,
   `paired_bootstrap_diff_ci`). Report CIs, not just point estimates.
 - Don't download data or checkpoints in local code. Never commit data, checkpoints, `.env`
@@ -117,7 +124,23 @@ Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev
 <!-- To be filled by later prompts. src/compander/criteria.py and src/lcpf/criteria.py must
      implement exactly what is written here; until then they raise NotImplementedError. -->
 
-### D1 compander
+### D1 compander, notebook 01 (frozen DINOv2 ViT-S/14-reg, patch-feature MSE)
+
+Implemented in `src/compander/criteria.py`. Point estimates decide; 95% bootstrap CIs are reported.
+
+- **GO_A**: at B = 4 the proposed curve lowers mean patch-feature MSE by ≥ 20% vs the better (on
+  the test set, i.e. the stronger baseline) of {log with calibration-selected μ, γ with
+  calibration-selected γ}. Gain = 1 − MSE_proposed / MSE_baseline.
+- **GO_B**: proposed-curve MSE ratios MSE(3)/MSE(4) and MSE(4)/MSE(5) both lie in 4 ± 30% = [2.8, 5.2]
+  (the 2^{−2B} law).
+- **Verdict**: GO = GO_A and GO_B. NO-GO = gain < 10%. Anything else = BORDERLINE (reason lists which
+  criterion failed).
+- Reported, not decisive: gain vs density-only (isolates the effect of S), OLS slope of log2(MSE) vs B
+  for the proposed curve (theory −2), Pearson r of predicted D(g) vs measured MSE over 5 curves x 4
+  bit depths (raw and log10), curve L1 distance for K ∈ {4, 8} vs K = 16, elapsed time per stage.
+- Budget: ≤ 4 L4-hours.
+
+### D1 compander, notebook 02 (detection)
 
 _TBD_
 

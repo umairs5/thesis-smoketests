@@ -71,10 +71,12 @@ def test_generated_notebooks_are_valid_and_in_sync():
     for spec in bn.SPECS:
         nb = bn.build_notebook(spec)
         setup = "".join(nb["cells"][1]["source"])
-        compile(setup, spec.filename, "exec")  # syntax check without running Colab code
+        for k, cell in enumerate(nb["cells"]):
+            if cell["cell_type"] == "code":  # syntax check without running Colab code
+                compile("".join(cell["source"]), f"{spec.filename}[{k}]", "exec")
         assert f'EXP = "{spec.exp}"' in setup
         assert "ghp_" not in setup and "github_pat_" not in setup
-        on_disk = REPO_ROOT / "notebooks" / spec.filename
-        assert json.loads(on_disk.read_text(encoding="utf-8"))["cells"][1]["source"] == nb["cells"][1]["source"], (
-            f"{spec.filename} cell 1 differs from the template; run scripts/build_notebooks.py --force"
+        on_disk = json.loads((REPO_ROOT / "notebooks" / spec.filename).read_text(encoding="utf-8"))
+        assert [c["source"] for c in on_disk["cells"]] == [c["source"] for c in nb["cells"]], (
+            f"{spec.filename} differs from its template/cells file; run scripts/build_notebooks.py --force"
         )

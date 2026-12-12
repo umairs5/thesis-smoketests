@@ -118,13 +118,25 @@ def proposed_curve(sensitivity: np.ndarray, density: np.ndarray, eps: float = SL
     return curve_from_slopes("proposed", np.cbrt(s * p), eps)
 
 
-def histogram_counts(values: np.ndarray, n_bins: int = DEFAULT_N_BINS) -> np.ndarray:
-    """Pixel counts per uniform intensity bin on [0,1]. Values outside [0,1] raise."""
-    v = np.asarray(values).ravel()
+def bin_index(values: np.ndarray, n_bins: int = DEFAULT_N_BINS) -> np.ndarray:
+    """Uniform bin of each value on [0,1]; x = 1 falls in the last bin. Values outside raise."""
+    v = np.asarray(values)
     if v.size and (v.min() < 0.0 or v.max() > 1.0):
         raise ValueError(f"values must lie in [0,1], got [{v.min()}, {v.max()}]")
-    counts, _ = np.histogram(v, bins=n_bins, range=(0.0, 1.0))
-    return counts.astype(np.int64)
+    return np.minimum((v * n_bins).astype(np.int64), n_bins - 1)
+
+
+def code_bin_index(codes: np.ndarray, level: int, n_bins: int = DEFAULT_N_BINS) -> np.ndarray:
+    """Exact integer version of bin_index for x = code / level (RAW codes 0..level)."""
+    c = np.asarray(codes, dtype=np.int64)
+    if c.size and (c.min() < 0 or c.max() > level):
+        raise ValueError(f"codes must lie in [0, {level}]")
+    return np.minimum(c * n_bins // level, n_bins - 1)
+
+
+def histogram_counts(values: np.ndarray, n_bins: int = DEFAULT_N_BINS) -> np.ndarray:
+    """Pixel counts per uniform intensity bin on [0,1]. Values outside [0,1] raise."""
+    return np.bincount(bin_index(values, n_bins).ravel(), minlength=n_bins).astype(np.int64)
 
 
 def density_from_counts(counts: np.ndarray) -> np.ndarray:
