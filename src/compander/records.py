@@ -6,7 +6,6 @@ so the rest of the pipeline never branches on the source.
 
 from __future__ import annotations
 
-import urllib.request
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.common.io import download_file
 from src.compander.raw import RawPlanes, read_nef
 from src.compander.unprocess import unprocess
 
@@ -80,10 +80,7 @@ def fetch_coco_val2017(zip_dir: Path, extract_dir: Path) -> Path:
     """Download val2017.zip once (to Drive) and extract it (to local disk). Returns the image dir."""
     zip_path = zip_dir / "val2017.zip"
     if not zip_path.exists():
-        zip_dir.mkdir(parents=True, exist_ok=True)
-        tmp = zip_path.with_name(zip_path.name + ".part")
-        urllib.request.urlretrieve(COCO_VAL2017_ZIP, tmp)
-        tmp.replace(zip_path)
+        download_file(COCO_VAL2017_ZIP, zip_path, timeout=600.0)
     image_dir = extract_dir / "val2017"
     if not image_dir.exists():
         with zipfile.ZipFile(zip_path) as zf:

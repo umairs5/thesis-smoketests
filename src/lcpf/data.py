@@ -14,12 +14,13 @@ import hashlib
 import json
 import re
 import tarfile
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 import numpy as np
+
+from src.common.io import download_file
 
 LETTERS = "ABCDEFGHIJ"
 PROMPT_TEMPLATE = "{question}\n{options}\nAnswer with the option's letter from the given choices directly."
@@ -247,10 +248,7 @@ def fetch_coco_images(root: Path, items: list[MCItem]) -> None:
             continue
         target = root / it.image_ref
         if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            tmp = target.with_name(target.name + ".part")
-            urllib.request.urlretrieve(COCO_VAL2017_URL.format(image_id=it.meta["coco_id"]), tmp)
-            tmp.replace(target)
+            download_file(COCO_VAL2017_URL.format(image_id=it.meta["coco_id"]), target)
 
 
 # ---------------------------------------------------------------- image cache

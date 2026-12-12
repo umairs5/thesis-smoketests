@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
@@ -57,3 +59,17 @@ def cached_npz(path: Path, compute: Callable[[], dict[str, np.ndarray]]) -> dict
     result = compute()
     save_npz(path, result)
     return result
+
+
+# Some hosts (e.g. stacks.stanford.edu) never answer the default "Python-urllib" User-Agent.
+USER_AGENT = "thesis-smoketests/0.1 (+https://github.com/umairs5/thesis-smoketests)"
+
+
+def download_file(url: str, target: Path, timeout: float = 120.0) -> None:
+    """Download `url` to `target` atomically (via a .part file), with a descriptive User-Agent."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as f:
+        shutil.copyfileobj(resp, f, length=8 * 2**20)
+    os.replace(tmp, target)
