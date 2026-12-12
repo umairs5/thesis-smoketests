@@ -112,6 +112,9 @@ else:
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", f"{{REPO_DIR}}/requirements-colab.txt"], check=True)
 if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
+# Re-running this cell after a pull must not keep stale repo modules in memory.
+for _name in [m for m in sys.modules if m == "src" or m.startswith("src.")]:
+    del sys.modules[_name]
 
 from src.common.env import collect_env, git_commit
 from src.common.gpu import detect_gpu, torch_dtype
