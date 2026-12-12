@@ -1,0 +1,4 @@
+# Local CPU development and unit tests. No torch: pure logic is tested with numpy.
+numpy==2.5.5
+scipy==1.18.1
+pytest==9.2.0

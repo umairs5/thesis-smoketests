@@ -1,0 +1,102 @@
+# thesis-smoketests
+
+Public research repo (github.com/umairs5/thesis-smoketests) with two smoke tests. Each one asks whether a single new operator
+is worth a full thesis chapter.
+
+## The two ideas
+
+**D1 "compander": sensitivity-optimal ADC companding.** When RAW sensor data is captured
+at very low bit depth (e.g. 2–6 bits), the companding curve decides which intensities
+get quantization levels. This test shapes that curve by the frozen DINOv2 encoder's
+sensitivity to input intensity, so levels go where errors cost the encoder the most. It
+is compared against standard curves (uniform, gamma/log, distribution-only optimal)
+through frozen-DINOv2 feature MSE (notebook 01) and downstream detection (notebook 02).
+
+**D2 "lcpf": Lens-Consistent Position Fields.** Qwen2.5-VL assigns vision tokens 2-D
+positions on the pixel grid, which is wrong for fisheye images. LCPF assigns positions
+that follow the lens geometry instead. The model stays frozen (Qwen2.5-VL-3B). Notebook
+03 checks that the evaluation instrument is sound before notebook 04 runs the main
+comparison.
+
+## The rule
+
+**No off-the-shelf glue: the only contribution is ONE operator. Everything else is a
+fixed evaluation instrument. No heuristic thresholds between models.**
+
+- D1's operator is the compander. D2's operator is the position field.
+- Encoders, LLMs, datasets, prompts, metrics and pipelines are fixed instruments. Do not
+  tune them per method, and do not add learned adapters, extra heads or extra losses to
+  "help" the operator.
+- Nothing hand-tuned may sit between models (no confidence cutoffs, no per-method score
+  calibration, no fudge factors). Every method goes through the same instrument code path.
+
+## Execution model
+
+- Code is written locally in VS Code. **Claude cannot run GPU cells.** GPU work runs on
+  Google Colab under a second Google account (Umair's), via the Colab VS Code extension
+  kernel or the browser.
+- Pure logic lives in `src/` and is unit-tested locally on CPU with tiny inputs
+  (`pytest`, numpy only, no torch locally). Heavy work lives in `notebooks/`.
+- **Cell 1 of every notebook** (generated from `scripts/build_notebooks.py`; keep it identical):
+  1. clones or updates this repo from GitHub (public repo: no token needed; never put tokens
+     or secrets in code or notebooks; if one is ever needed, read it from Colab Secrets);
+  2. pip-installs `requirements-colab.txt` (pinned; torch/numpy/scipy come from the Colab
+     image and are logged, not reinstalled);
+  3. seeds everything, detects the GPU: L4/A100/H100 → bfloat16; T4 → float16 with a printed
+     warning; anything else → error;
+  4. mounts Google Drive and resolves the run dir
+     `/content/drive/MyDrive/thesis_smoketests/<exp>/<timestamp>/`;
+  5. logs library versions, GPU name, git commit and seed to `<run>/sessions/<ts>.json`.
+- **The last cell prints ONE compact JSON line** (marker key `THESIS_SUMMARY`) with all metrics
+  and the Go/No-Go verdict, and writes `summary.json`. `python scripts/extract_summary.py <nb>.ipynb`
+  copies it into `results/`.
+- **Resumable:** a run is finished once `summary.json` exists. If an unfinished run with the
+  same config hash exists, cell 1 resumes it. Every expensive stage caches its output under
+  the run dir via `src.common.io.cached_json` / `cached_npz` and skips work that is already done.
+- **Seeds are fixed** (`SEED = 0` in cell 1; `src.common.seeding`). Never draw randomness without
+  an explicit seed or `np.random.Generator`.
+
+## Layout
+
+```
+src/common/     seeding, io (atomic + cached), paths (Drive, resumable runs), gpu, env, stats, summary
+src/compander/  D1 operator + criteria.py (Go/No-Go decision)
+src/lcpf/       D2 operator + criteria.py (Go/No-Go decision)
+notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
+scripts/        build_notebooks.py, extract_summary.py
+tests/          pytest, CPU only
+results/        downloaded run summaries (JSON)
+```
+
+Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev.txt`, `pytest`.
+
+## Coding rules
+
+- Type hints on every function signature. Small, pure functions. Side effects (IO, GPU,
+  Drive) stay at the edges, mostly in notebooks.
+- **NO silent fallbacks.** If a dataset, checkpoint, secret, GPU or function is missing,
+  raise with a clear message and stop. Ask the user. Never substitute a default, a smaller
+  model, a different dataset, CPU instead of GPU, or a `try/except: pass`.
+- Every new pure function gets a CPU unit test with tiny inputs.
+- Notebook stage cells stay thin: they call `src/` functions, cache results, and put headline
+  numbers into `METRICS`.
+- Change cell 1 only via `scripts/build_notebooks.py` (then `--force` regenerate). A test checks
+  the notebooks against the template.
+- Statistics: paired tests on the same items (`src.common.stats.mcnemar`,
+  `paired_bootstrap_diff_ci`). Report CIs, not just point estimates.
+- Don't download data or checkpoints in local code. Never commit data, checkpoints, `.env`
+  or tokens.
+- Pins go in `requirements-colab.txt` / `requirements-dev.txt`. Any new dependency is pinned.
+
+## Go/No-Go criteria
+
+<!-- To be filled by later prompts. src/compander/criteria.py and src/lcpf/criteria.py must
+     implement exactly what is written here; until then they raise NotImplementedError. -->
+
+### D1 compander
+
+_TBD_
+
+### D2 lcpf
+
+_TBD_
