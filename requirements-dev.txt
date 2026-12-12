@@ -1,4 +1,6 @@
-# Local CPU development and unit tests. No torch: pure logic is tested with numpy.
+# Local CPU development and unit tests. torch is the CPU build (PyPI wheel on Windows);
+# it is only used for the ISP gradient tests. rawpy is only needed to read real NEFs.
 numpy==2.5.5
 scipy==1.18.1
 pytest==9.2.0
+torch==2.12.1

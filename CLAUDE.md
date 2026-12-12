@@ -36,7 +36,7 @@ fixed evaluation instrument. No heuristic thresholds between models.**
   Google Colab under a second Google account (Umair's), via the Colab VS Code extension
   kernel or the browser.
 - Pure logic lives in `src/` and is unit-tested locally on CPU with tiny inputs
-  (`pytest`, numpy only, no torch locally). Heavy work lives in `notebooks/`.
+  (`pytest`, numpy + CPU torch). Heavy work lives in `notebooks/`.
 - **Cell 1 of every notebook** (generated from `scripts/build_notebooks.py`; keep it identical):
   1. clones or updates this repo from GitHub (public repo: no token needed; never put tokens
      or secrets in code or notebooks; if one is ever needed, read it from Colab Secrets);
@@ -60,15 +60,28 @@ fixed evaluation instrument. No heuristic thresholds between models.**
 
 ```
 src/common/     seeding, io (atomic + cached), paths (Drive, resumable runs), gpu, env, stats, summary
-src/compander/  D1 operator + criteria.py (Go/No-Go decision)
+src/compander/  D1: curves (operator + baselines), quantize (encode/decode/D(g)), raw (NEF -> 4 planes),
+                isp (fixed differentiable ISP), unprocess (synthetic RAW fallback), pascalraw (data),
+                criteria.py (Go/No-Go decision)
 src/lcpf/       D2 operator + criteria.py (Go/No-Go decision)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
-scripts/        build_notebooks.py, extract_summary.py
+scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py
 tests/          pytest, CPU only
 results/        downloaded run summaries (JSON)
 ```
 
 Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev.txt`, `pytest`.
+
+## Data notes
+
+- **PASCAL RAW** (official: Stanford Digital Repository, purl.stanford.edu/hq050zr7488, CC BY-NC-SA 3.0).
+  The only full-res distribution is a ~148 GB .tar.gz split into 14 parts; there are no per-file links.
+  Archive order is annotations/ -> jpg/ -> RAW, so `scripts/download_pascalraw.py` streams it once and
+  keeps all annotations plus only the selected NEFs. The README's code repos (bitbucket.org/pascalraw/*)
+  are gone (HTTP 410) and no official split ships with the annotations, so the 300 calibration +
+  300 test split is a fixed-seed random selection (`split.json`). Annotation boxes are in the
+  600x400 (10x downscaled) frame and must be rescaled to the RAW frame.
+- Datasets live under `/content/drive/MyDrive/thesis_smoketests/data/` (`src.common.paths.DATA_ROOT`).
 
 ## Coding rules
 

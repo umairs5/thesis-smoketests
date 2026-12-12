@@ -21,6 +21,7 @@ from src.common.io import load_json, save_json
 
 DRIVE_MOUNT = Path("/content/drive")
 DRIVE_ROOT = DRIVE_MOUNT / "MyDrive" / "thesis_smoketests"
+DATA_ROOT = DRIVE_ROOT / "data"  # datasets shared across experiments
 CONFIG_FILE = "config.json"
 SUMMARY_FILE = "summary.json"
 TIMESTAMP_FORMAT = "%Y%m%dT%H%M%SZ"
