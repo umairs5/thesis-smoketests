@@ -76,3 +76,24 @@ def test_notebook03_runs_end_to_end_and_resumes(tmp_path, monkeypatch):
     again = run()
     assert {p.name: p.read_text() for p in run_dir.glob("preds_*.jsonl")} == before
     assert again["metrics"]["vs_default"] == m["vs_default"]
+
+
+def test_notebook03_identity_check_stops_on_non_finite_logits(tmp_path, monkeypatch):
+    """fp16 overflow gives NaN logits; NaN > NaN is False, so the diff check alone would pass silently."""
+    import src.common.paths as paths
+    import src.lcpf.data as data
+    import src.lcpf.qwen as qwen
+
+    monkeypatch.setattr(paths, "DATA_ROOT", tmp_path / "data")
+    monkeypatch.setattr(data, "fetch_whatsup", fake_whatsup)
+    model = tiny_model()
+    monkeypatch.setattr(qwen, "load_qwen", lambda *a, **k: (model, FakeProcessor()))
+    monkeypatch.setattr(qwen, "prefill_logits", lambda m, inputs: torch.full((1, 3, 5), float("nan")))
+    spec = next(s for s in bn.SPECS if s.filename.startswith("03_"))
+    ns = {"EXP": spec.exp, "EXP_CONFIG": {**spec.exp_config, "n_items": 8, "identity_images": 1}, "SEED": 0,
+          "RUN_DIR": tmp_path / "run", "METRICS": {}, "ENV": {"gpu": "cpu-test"}, "DTYPE": torch.float16}
+    with pytest.raises(FloatingPointError, match="non-finite stock logits"):
+        for cell in bn.build_notebook(spec)["cells"][2:]:
+            if cell["cell_type"] == "code":
+                src = "".join(cell["source"]).replace('torch.device("cuda")', 'torch.device("cpu")')
+                exec(compile(src, spec.filename, "exec"), ns)

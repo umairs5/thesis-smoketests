@@ -50,6 +50,9 @@ with stage_timer("identity_check", ELAPSED):
         stock_again = prefill_logits(MODEL, inputs)
         with position_hooks(MODEL, **mode_fields("default")):
             hooked = prefill_logits(MODEL, inputs)
+        for name, logits in (("stock", stock), ("stock rerun", stock_again), ("hooked", hooked)):
+            if not torch.isfinite(logits).all():
+                raise FloatingPointError(f"{item.item_id}: non-finite {name} logits in {DTYPE} (fp16 overflow on T4?). Stop: use bf16 (L4).")
         _diffs.append({"item_id": item.item_id, "hooked_vs_stock": float((hooked - stock).abs().max()),
                        "stock_rerun": float((stock_again - stock).abs().max())})
     METRICS["identity_check"] = _diffs
