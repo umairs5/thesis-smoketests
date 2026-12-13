@@ -75,6 +75,12 @@ def test_notebook06_runs_end_to_end_and_resumes(tmp_path, monkeypatch):
     assert set(m["accuracy"]) == {f"{ph}:{a}" for ph in ("zeroshot", "adapted") for a in ("default", "fishrope", "lcpf")}
     assert m["arms"]["fishrope"]["fishrope"] and m["arms"]["lcpf"]["k"] == 1.1
     assert all(m["train_loss"][a]["steps"] == 2 for a in ("default", "fishrope", "lcpf"))
+    # Benchmark COCO image 3 is in the (fake) train captions and must be excluded from training.
+    assert m["train_overlap_check"] == {"benchmark_coco_images": 1, "benchmark_coco_by_split": {"train": 0, "val": 1},
+                                        "benchmark_ids_in_train2017_captions": 1}
+    assert 3 not in [i for i, _ in json.loads((run_dir / "train_samples.json").read_text())]
+    assert set(m["format_drift_adapted_minus_zeroshot"]["lcpf"]) == {"unparsable_rate", "strict_format_rate", "mean_answer_chars"}
+    assert m["answer_format"]["adapted:lcpf"]["all"]["n"] == 8
     for arm in ("default", "fishrope", "lcpf"):
         assert (run_dir / arm / "adapter_final.pt").exists()
         assert len((run_dir / arm / "preds_adapted.jsonl").read_text().splitlines()) == 8

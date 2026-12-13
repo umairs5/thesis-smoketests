@@ -13,7 +13,8 @@ def items(n: int = 10) -> list[MCItem]:
 
 
 def runs_from(preds: dict[str, list[int | None]], its: list[MCItem]) -> dict:
-    return {c: {it.item_id: {"pred": p, "correct": p == it.answer_index} for it, p in zip(its, ps)} for c, ps in preds.items()}
+    return {c: {it.item_id: {"pred": p, "correct": p == it.answer_index, "raw": "?" if p is None else "AB"[p]}
+                for it, p in zip(its, ps)} for c, ps in preds.items()}
 
 
 def test_instrument_metrics_and_decision():
@@ -184,3 +185,15 @@ def test_lora_metrics_and_decision():
     assert decide_lora(m)[0] == "NO-GO"
     with pytest.raises(KeyError):
         lora_metrics(its, runs_from({"adapted:lcpf": truth}, its), ["lcpf"], n_resamples=50)
+
+
+def test_format_stats():
+    from src.lcpf.instrument import format_stats
+
+    its = mixed_items()[:4]
+    recs = {its[0].item_id: {"raw": "B", "pred": 1}, its[1].item_id: {"raw": " (A). ", "pred": 0},
+            its[2].item_id: {"raw": "A mug to the left", "pred": None}, its[3].item_id: {"raw": "The answer is B", "pred": 1}}
+    s = format_stats(its, recs)
+    assert s == {"n": 4, "unparsable_rate": 0.25, "strict_format_rate": 0.5, "mean_answer_chars": pytest.approx((1 + 4 + 17 + 15) / 4)}
+    with pytest.raises(ValueError):
+        format_stats([], recs)

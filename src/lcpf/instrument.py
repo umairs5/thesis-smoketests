@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 import numpy as np
 
 from src.common.stats import bootstrap_ci, mcnemar, paired_bootstrap_diff_ci
-from src.lcpf.data import MCItem, relation_side
+from src.lcpf.data import LETTERS, MCItem, relation_side
 
 
 def condition_arrays(items: list[MCItem], records: Mapping[str, Mapping[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
@@ -190,4 +191,26 @@ def lora_metrics(
         for phase in ("zeroshot", "adapted") for a, b in LORA_PAIRS if a in arms and b in arms
     }
     gains = {arm: paired_comparison(items, runs, f"adapted:{arm}", f"zeroshot:{arm}", n_resamples, seed) for arm in arms}
-    return {"n_items": len(items), "accuracy": accuracy, "comparisons": comparisons, "adaptation_gain": gains}
+    fmt = {name: {s: format_stats([it for it, keep in zip(items, m) if keep], runs[name]) for s, m in subsets.items()}
+           for name in sorted(runs)}
+    drift = {arm: {k: fmt[f"adapted:{arm}"]["all"][k] - fmt[f"zeroshot:{arm}"]["all"][k]
+                   for k in ("unparsable_rate", "strict_format_rate", "mean_answer_chars")} for arm in arms}
+    return {"n_items": len(items), "accuracy": accuracy, "comparisons": comparisons, "adaptation_gain": gains,
+            "answer_format": fmt, "format_drift_adapted_minus_zeroshot": drift}
+
+
+STRICT_ANSWER = re.compile(rf"^\(?[{LETTERS}]\)?\.?$")  # the bare option letter the prompt asks for
+
+
+def format_stats(items: list[MCItem], records: Mapping[str, Mapping[str, Any]]) -> dict[str, float]:
+    """Answer-format health: unparsable rate, strict-format rate (the raw answer is only the option letter,
+    e.g. "B", "(B)", "B.", as the prompt asks) and mean raw answer length in characters."""
+    if not items:
+        raise ValueError("no items")
+    raws = [str(records[it.item_id]["raw"]).strip() for it in items]
+    return {
+        "n": len(items),
+        "unparsable_rate": float(np.mean([records[it.item_id]["pred"] is None for it in items])),
+        "strict_format_rate": float(np.mean([bool(STRICT_ANSWER.match(r)) for r in raws])),
+        "mean_answer_chars": float(np.mean([len(r) for r in raws])),
+    }

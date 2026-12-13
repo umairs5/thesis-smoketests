@@ -34,7 +34,8 @@ def fake_cvbench():
     from src.lcpf.data import cvbench_item
 
     rows = [{"idx": 100 + i, "task": "Relation" if i % 2 else "Count", "question": "q?", "choices": ["left", "right"],
-             "answer": "(A)", "source": "ADE20K", "bbox": None, "filename": f"f{i}.png"} for i in range(8)]
+             "answer": "(A)", "source": "COCO" if i == 0 else "ADE20K", "bbox": None, "filename": f"f{i}.png",
+             "source_filename": "/coco/val2017/000000000003.jpg" if i == 0 else None} for i in range(8)]
     return [cvbench_item(r) for r in rows], FakeCVBench(8)
 
 

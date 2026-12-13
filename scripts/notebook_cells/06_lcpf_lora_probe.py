@@ -18,7 +18,7 @@ from src.common.paths import DATA_ROOT
 from src.common.timing import stage_timer
 from src.lcpf.conditions import Condition, FisheyeSetup, condition_hooks, condition_image
 from src.lcpf.data import (
-    fetch_coco_images, fetch_coco_train_captions, fetch_coco_train_images, fetch_whatsup, format_prompt,
+    benchmark_coco_ids, fetch_coco_images, fetch_coco_train_captions, fetch_coco_train_images, fetch_whatsup, format_prompt,
     load_cvbench_items, load_whatsup_items, parse_letter, score, select_caption_samples, select_cvbench, select_whatsup,
 )
 from src.lcpf.lora import TrainConfig
@@ -44,11 +44,17 @@ with stage_timer("data", ELAPSED):
     CVB_ITEMS, CVB_DS = load_cvbench_items()
     CVB_ROW = {int(i): n for n, i in enumerate(CVB_DS["idx"])}
     fetch_whatsup(WHATSUP_DIR)
-    TEST = (select_cvbench(CVB_ITEMS, EXP_CONFIG["n_cvbench"], SEED)
-            + select_whatsup(load_whatsup_items(WHATSUP_DIR, SEED), EXP_CONFIG["n_whatsup"], SEED))
+    WHATSUP_ITEMS = load_whatsup_items(WHATSUP_DIR, SEED)
+    TEST = select_cvbench(CVB_ITEMS, EXP_CONFIG["n_cvbench"], SEED) + select_whatsup(WHATSUP_ITEMS, EXP_CONFIG["n_whatsup"], SEED)
     fetch_coco_images(WHATSUP_DIR, TEST)
     save_json(RUN_DIR / "items.json", [it.item_id for it in TEST])
-    SAMPLES = select_caption_samples(load_json(fetch_coco_train_captions(COCO_DIR)), TRAIN.n_samples, SEED)
+    # Every COCO image used anywhere in either benchmark (not only the test split) is excluded from training.
+    BENCH_COCO = benchmark_coco_ids(CVB_ITEMS + WHATSUP_ITEMS)
+    _captions = load_json(fetch_coco_train_captions(COCO_DIR))
+    _train_ids = {int(a["image_id"]) for a in _captions["annotations"]}
+    SAMPLES = select_caption_samples(_captions, TRAIN.n_samples, SEED, exclude_ids=frozenset(BENCH_COCO))
+    if {s.image_id for s in SAMPLES} & set(BENCH_COCO):
+        raise RuntimeError("training samples overlap benchmark images")
     fetch_coco_train_images(COCO_DIR / "images", [s.image_id for s in SAMPLES])
     save_json(RUN_DIR / "train_samples.json", [[s.image_id, s.caption] for s in SAMPLES])
 
@@ -68,6 +74,11 @@ METRICS.update(
     fisheye={"model": "equidistant", "theta_max_deg": SETUP.theta_max_deg, "framing": SETUP.framing},
     train=EXP_CONFIG["train"],
     fishrope_note="FishRoPE (arXiv 2604.10391, Eqs. 1-4): polar (θ, φ) in radians, unscaled, as the two ViT RoPE axes; LLM ids default",
+    train_overlap_check={
+        "benchmark_coco_images": len(BENCH_COCO),
+        "benchmark_coco_by_split": {s: sum(v == s for v in BENCH_COCO.values()) for s in ("train", "val")},
+        "benchmark_ids_in_train2017_captions": len(set(BENCH_COCO) & _train_ids),
+    },
 )
 print(f"{len(TEST)} test items, {len(SAMPLES)} training samples, arms {list(ARMS)}")
 
@@ -129,4 +140,4 @@ with stage_timer("analysis", ELAPSED):
     METRICS.update(lora_metrics(TEST, RUNS, list(ARMS), EXP_CONFIG["n_bootstrap"], SEED))
     METRICS["train_loss"] = {arm: {"steps": len(l), "first20_mean": float(np.mean(l[:20])), "last20_mean": float(np.mean(l[-20:]))}
                              for arm, l in LOSSES.items()}
-print(json.dumps({k: METRICS[k] for k in ("comparisons", "adaptation_gain", "train_loss", "elapsed_s")}, indent=1))
+print(json.dumps({k: METRICS[k] for k in ("comparisons", "adaptation_gain", "format_drift_adapted_minus_zeroshot", "train_loss", "elapsed_s")}, indent=1))

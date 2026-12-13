@@ -244,7 +244,14 @@ fp16. Resumable mid-training (adapter + optimizer + scheduler every 1,000 exampl
   ω_i = 10000^(−2i/(d/2)). Qwen's ViT RoPE has the same equal split and frequencies, so θ fills the h slot and φ the
   w slot. Unspecified in the paper and kept literal: no θ scaling, no handling of φ's wrap at ±π. LLM ids default
   (FishRoPE defines encoder positions only). It is NOT the default grid: (θ, φ) is a polar position map.
-- Verdict (`decide_lora`, proposed 2026-12-13, to be confirmed before the run): GO if adapted LCPF beats adapted
-  default and adapted FishRoPE (paired diff > 0, McNemar p < 0.05 each); NO-GO if adapted LCPF is not > 1 pp above
-  adapted default; otherwise BORDERLINE. Reported: zero-shot and adapted accuracy per arm and task, paired
-  comparisons between arms in both phases, adaptation gain per arm, training loss.
+- Verdict (`decide_lora`, approved by Umair 2026-12-13): GO if adapted LCPF beats adapted default and adapted
+  FishRoPE (paired diff > 0, McNemar p < 0.05 each); NO-GO if adapted LCPF is not > 1 pp above adapted default;
+  otherwise BORDERLINE. Interpretation: a NO-GO here kills the trained angle only if notebook 05's training-free
+  recovery also misses 25%. Reported: zero-shot and adapted accuracy per arm and task, paired comparisons between
+  arms in both phases, adaptation gain per arm, training loss.
+- Safeguards: (1) every COCO image used anywhere in CV-Bench (`source_filename` /coco/val2017/<id>.jpg) or What'sUp
+  (val2017) is excluded from the train2017 caption samples, and the overlap counts are logged
+  (`train_overlap_check`); train2017 and val2017 are disjoint by construction, so 0 overlap is expected.
+  (2) answer-format health per run and task group (unparsable rate, strict bare-letter rate, mean answer length)
+  and its drift adapted − zero-shot per arm (`answer_format`, `format_drift_adapted_minus_zeroshot`), to catch
+  caption fine-tuning changing the answer format.

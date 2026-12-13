@@ -120,7 +120,8 @@ def cvbench_item(row: dict[str, Any]) -> MCItem:
         choices=tuple(str(c) for c in row["choices"]),
         answer_index=LETTERS.index(m.group(1)),
         image_ref=str(row["idx"]),
-        meta={"source": row.get("source"), "bbox": row.get("bbox"), "filename": row.get("filename")},
+        meta={"source": row.get("source"), "bbox": row.get("bbox"), "filename": row.get("filename"),
+              "source_filename": row.get("source_filename")},
     )
 
 
@@ -296,12 +297,38 @@ def fetch_coco_train_captions(root: Path) -> Path:
     return target
 
 
-def select_caption_samples(captions: dict[str, Any], n: int, seed: int) -> list[CaptionSample]:
-    """n distinct images and one caption each, both seeded, from a COCO captions JSON."""
+_COCO_SOURCE = re.compile(r"/coco/(train|val)2017/(\d+)\.jpg$")
+
+
+def benchmark_coco_ids(items: list[MCItem]) -> dict[int, str]:
+    """COCO image id -> split ("train" / "val") for every benchmark item built on a COCO image.
+
+    CV-Bench rows name their source as source_filename "/coco/val2017/<id>.jpg"; What'sUp COCO items
+    are val2017. Raises if a COCO-sourced CV-Bench row has no parsable source_filename.
+    """
+    out: dict[int, str] = {}
+    for it in items:
+        if it.benchmark == "cvbench" and it.meta.get("source") == "COCO":
+            m = _COCO_SOURCE.search(str(it.meta.get("source_filename") or ""))
+            if m is None:
+                raise ValueError(f"{it.item_id}: COCO source without a parsable source_filename {it.meta.get('source_filename')!r}")
+            out[int(m.group(2))] = m.group(1)
+        elif "coco_id" in it.meta:
+            out[int(it.meta["coco_id"])] = "val"
+    return out
+
+
+def select_caption_samples(
+    captions: dict[str, Any], n: int, seed: int, exclude_ids: frozenset[int] | set[int] = frozenset()
+) -> list[CaptionSample]:
+    """n distinct images and one caption each, both seeded, from a COCO captions JSON.
+
+    exclude_ids: image ids that must not be used (e.g. benchmark images), removed before sampling.
+    """
     by_image: dict[int, list[str]] = {}
     for ann in captions["annotations"]:
         by_image.setdefault(int(ann["image_id"]), []).append(str(ann["caption"]).strip())
-    ids = sorted(by_image)
+    ids = sorted(i for i in by_image if i not in exclude_ids)
     if len(ids) < n:
         raise ValueError(f"only {len(ids)} captioned images, need {n}")
     rng = np.random.default_rng(seed)

@@ -150,3 +150,21 @@ def test_select_caption_samples_and_coco_fetchers(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "download_file", failing)
     with pytest.raises(OSError):
         data.fetch_coco_train_images(tmp_path / "coco" / "images", [9], workers=2)
+
+
+def test_benchmark_coco_ids_and_caption_exclusion():
+    from src.lcpf.data import MCItem, benchmark_coco_ids, select_caption_samples
+
+    def cvb(i: int, source: str, path):
+        return MCItem(f"cvbench_{i}", "cvbench", "Count", "q", ("a", "b"), 0, str(i), {"source": source, "source_filename": path})
+
+    items = [cvb(0, "COCO", "/coco/val2017/000000346232.jpg"), cvb(1, "ADE20K", None), cvb(2, "COCO", "/coco/train2017/000000000009.jpg"),
+             MCItem("whatsup_coco_two_obj_0_77", "whatsup", "coco_two_obj", "q", ("a", "b"), 0, "x", {"side": "left", "coco_id": 77})]
+    assert benchmark_coco_ids(items) == {346232: "val", 9: "train", 77: "val"}
+    with pytest.raises(ValueError):
+        benchmark_coco_ids([cvb(3, "COCO", "img/2D/count/coco_1.png")])
+    captions = {"annotations": [{"image_id": i, "caption": f"c{i}"} for i in range(12)]}
+    picked = select_caption_samples(captions, 10, seed=0, exclude_ids={9, 3})
+    assert {s.image_id for s in picked} == set(range(12)) - {9, 3}
+    with pytest.raises(ValueError):
+        select_caption_samples(captions, 11, seed=0, exclude_ids={9, 3})
