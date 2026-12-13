@@ -153,7 +153,7 @@ SPECS = (
             "theta_max_deg": 80.0,
             "framing": "contain",
             "rectified_theta_limit_deg": 60.0,  # unused here (no rectified arm)
-            "lcpf_k": None,  # set to notebook 05's dev-chosen k before running
+            "lcpf_k": 1.5,  # notebook 05 dev selection (2026-12-13): k=1.5 tied k=1.3 at 62.5%; tie -> milder k
             "lcpf_target": "both",
             "train": {
                 "n_samples": 5000,
