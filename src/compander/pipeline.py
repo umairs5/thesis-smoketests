@@ -88,6 +88,28 @@ def aggregate_calibration(
     )
 
 
+def eval_reconstructions(
+    record: ImageRecord,
+    reconstruct: Mapping[str, Callable[[Tensor], Tensor]],
+    encoder: Encoder,
+    device: torch.device,
+    batch_size: int = 16,
+) -> dict[str, list[float]]:
+    """[feature MSE, cosine error] vs the full-precision reference; reconstruct[name](codes) -> (4, h, w) planes."""
+    codes = torch.from_numpy(code_indices(record)).to(device)
+    wb = torch.from_numpy(record.wb_rgb).to(device)
+    names = list(reconstruct)
+    out: dict[str, list[float]] = {}
+    with torch.no_grad():
+        reference = encoder(isp_dinov2(torch.from_numpy(record.planes).to(device), wb).unsqueeze(0))
+        for start in range(0, len(names), batch_size):
+            chunk = names[start : start + batch_size]
+            images = torch.stack([isp_dinov2(reconstruct[n](codes), wb) for n in chunk])
+            mse, cos = feature_errors(reference, encoder(images))
+            out.update({n: [float(m), float(c)] for n, m, c in zip(chunk, mse, cos)})
+    return out
+
+
 def eval_record(
     record: ImageRecord,
     conditions: Mapping[str, list[np.ndarray]],
@@ -96,15 +118,5 @@ def eval_record(
     batch_size: int = 16,
 ) -> dict[str, list[float]]:
     """[feature MSE, cosine error] vs the full-precision reference for each condition's LUTs."""
-    codes = torch.from_numpy(code_indices(record)).to(device)
-    wb = torch.from_numpy(record.wb_rgb).to(device)
-    names = list(conditions)
-    out: dict[str, list[float]] = {}
-    with torch.no_grad():
-        reference = encoder(isp_dinov2(torch.from_numpy(record.planes).to(device), wb).unsqueeze(0))
-        for start in range(0, len(names), batch_size):
-            chunk = names[start : start + batch_size]
-            images = torch.stack([isp_dinov2(apply_luts(codes, conditions[n]), wb) for n in chunk])
-            mse, cos = feature_errors(reference, encoder(images))
-            out.update({n: [float(m), float(c)] for n, m, c in zip(chunk, mse, cos)})
-    return out
+    reconstruct = {n: (lambda codes, luts=luts: apply_luts(codes, luts)) for n, luts in conditions.items()}
+    return eval_reconstructions(record, reconstruct, encoder, device, batch_size)

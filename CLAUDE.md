@@ -69,7 +69,8 @@ src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform),
                 prompt, letter parser, image cache), positions (the LCPF operator), qwen_hooks (RoPE
                 hooks), qwen (load/generate), instrument (metrics), criteria.py (Go/No-Go decisions)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
-scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py, diagnose_compander.py
+scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py, diagnose_compander.py,
+                attribute_compander.py (notebook 01 post-hoc diagnostics)
 scripts/notebook_cells/  stage cells per notebook (percent format), compiled into notebooks/*.ipynb
 tests/          pytest, CPU only
 results/        downloaded run summaries (JSON)
