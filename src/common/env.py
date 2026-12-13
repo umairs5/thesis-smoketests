@@ -21,6 +21,7 @@ LOGGED_PACKAGES = (
     "rawpy",
     "datasets",
     "huggingface-hub",
+    "peft",
 )
 # Logged by module __version__ (the distribution name varies on Colab, e.g. opencv-*).
 LOGGED_MODULES = ("cv2",)

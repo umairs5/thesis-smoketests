@@ -98,3 +98,21 @@ def test_rho_k_limits_and_validation():
         rho_k(t, 0.5)
     with pytest.raises(ValueError):
         default_field(3, 4)
+
+
+def test_fishrope_field_is_literal_polar_angles():
+    from src.lcpf.positions import default_grid, fishrope_field, patch_centers
+
+    lens = EquidistantFisheye.from_size(280, 196, 80.0, "contain")
+    f = fishrope_field(14, 20, lens, (280, 196))
+    xy = patch_centers(14, 20, (280, 196))
+    theta, phi = lens.unproject(xy)
+    np.testing.assert_array_equal(f.vit[..., 0], theta)  # θ in radians, unscaled
+    np.testing.assert_array_equal(f.vit[..., 1], np.arctan2(xy[..., 1] - lens.center[1], xy[..., 0] - lens.center[0]))
+    assert f.vit[..., 0].min() < 0.2 and np.abs(f.vit[..., 1]).max() <= math.pi  # even grid: no patch on the axis
+    # contain framing: the black frame corners lie beyond the image circle (θ > 90°), used as computed
+    assert f.vit[0, 0, 0] > math.pi / 2
+    # left-of-centre patches on the middle rows sit near the ±π wrap (kept literally, as in the paper)
+    assert f.vit[6, 0, 1] < -3.0 and f.vit[7, 0, 1] > 3.0  # image y points down: the row above the centre has φ ≈ −π
+    np.testing.assert_array_equal(f.llm, default_grid(7, 10))  # LLM ids stay default
+    assert not np.allclose(f.vit, default_grid(14, 20))

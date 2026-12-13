@@ -159,3 +159,35 @@ def paired_comparison(
         f"n_{a}_only_correct": test.n_a_only,
         f"n_{b}_only_correct": test.n_b_only,
     }
+
+
+LORA_PAIRS = (("lcpf", "default"), ("lcpf", "fishrope"), ("fishrope", "default"))
+
+
+def lora_metrics(
+    items: list[MCItem],
+    runs: Mapping[str, Mapping[str, Mapping[str, Any]]],
+    arms: list[str],
+    n_resamples: int = 10_000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Notebook 06: runs keyed "zeroshot:<arm>" / "adapted:<arm>" on the same items.
+
+    Accuracy per run (overall and per task group); paired comparisons between arms in each phase
+    (LORA_PAIRS); and the adaptation gain of each arm (adapted vs zero-shot).
+    """
+    expected = {f"{phase}:{arm}" for phase in ("zeroshot", "adapted") for arm in arms}
+    if set(runs) != expected:
+        raise KeyError(f"runs {sorted(runs)} != {sorted(expected)}")
+    groups = {g: np.array([task_group(it) == g for it in items]) for g in sorted({task_group(it) for it in items})}
+    subsets = {"all": np.ones(len(items), dtype=bool), **groups}
+    accuracy = {}
+    for name in sorted(runs):
+        pred, correct = condition_arrays(items, runs[name])
+        accuracy[name] = {s: accuracy_summary(correct[m], pred[m], n_resamples, seed) for s, m in subsets.items()}
+    comparisons = {
+        f"{phase}:{a}_vs_{b}": paired_comparison(items, runs, f"{phase}:{a}", f"{phase}:{b}", n_resamples, seed)
+        for phase in ("zeroshot", "adapted") for a, b in LORA_PAIRS if a in arms and b in arms
+    }
+    gains = {arm: paired_comparison(items, runs, f"adapted:{arm}", f"zeroshot:{arm}", n_resamples, seed) for arm in arms}
+    return {"n_items": len(items), "accuracy": accuracy, "comparisons": comparisons, "adaptation_gain": gains}

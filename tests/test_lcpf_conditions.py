@@ -50,3 +50,14 @@ def test_condition_hooks():
         return float(np.abs(f.vit[0, 0] - c).sum() / np.abs(f.vit[1, 2] - c).sum())
 
     assert spread(f11) > spread(f2)
+
+
+def test_fishrope_condition():
+    c = Condition.from_config("fr", {"pixels": "fisheye", "positions": "fishrope"})
+    assert c.fishrope and not c.is_lcpf
+    hooks = condition_hooks(c, (90, 60), SETUP)
+    assert hooks["llm"] is None and hooks["vit"](4, 6).vit.shape == (4, 6, 2)
+    for bad in ({"pixels": "clean", "positions": "fishrope"}, {"pixels": "fisheye", "positions": "fishrope", "k": 2},
+                {"pixels": "fisheye", "positions": "fishrope", "target": "vit"}, {"pixels": "fisheye", "positions": "polar"}):
+        with pytest.raises(ValueError):
+            Condition.from_config("x", bad)

@@ -111,3 +111,42 @@ def test_select_disjoint_balances_the_remainder():
     assert len(select_disjoint(pool, set(), lambda i: i.task, per_group_max=3, seed=0)) == 6
     with pytest.raises(ValueError):
         select_disjoint(pool, {i.item_id for i in pool}, lambda i: i.task, 5, 0)
+
+
+def test_select_caption_samples_and_coco_fetchers(tmp_path, monkeypatch):
+    import json
+    import zipfile
+
+    import src.lcpf.data as data
+
+    captions = {"annotations": [{"image_id": i, "caption": f" cap {i}-{j} "} for i in range(10) for j in range(3)]}
+    a = data.select_caption_samples(captions, 4, seed=0)
+    assert a == data.select_caption_samples(captions, 4, seed=0) and a != data.select_caption_samples(captions, 4, seed=1)
+    assert len({s.image_id for s in a}) == 4 and all(s.caption.startswith(f"cap {s.image_id}-") for s in a)
+    with pytest.raises(ValueError):
+        data.select_caption_samples(captions, 11, seed=0)
+
+    calls = []
+
+    def fake_download(url, target, timeout=120.0):
+        calls.append(url)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if url.endswith(".zip"):
+            with zipfile.ZipFile(target, "w") as zf:
+                zf.writestr("annotations/captions_train2017.json", json.dumps(captions))
+        else:
+            target.write_bytes(b"jpg")
+
+    monkeypatch.setattr(data, "download_file", fake_download)
+    path = data.fetch_coco_train_captions(tmp_path / "coco")
+    assert json.loads(path.read_text()) == captions and data.fetch_coco_train_captions(tmp_path / "coco") == path
+    data.fetch_coco_train_images(tmp_path / "coco" / "images", [3, 7], workers=2)
+    data.fetch_coco_train_images(tmp_path / "coco" / "images", [3, 7], workers=2)  # cached: no new downloads
+    assert sorted(calls[1:]) == [data.COCO_TRAIN2017_URL.format(image_id=i) for i in (3, 7)]
+
+    def failing(url, target, timeout=120.0):
+        raise OSError("network down")
+
+    monkeypatch.setattr(data, "download_file", failing)
+    with pytest.raises(OSError):
+        data.fetch_coco_train_images(tmp_path / "coco" / "images", [9], workers=2)

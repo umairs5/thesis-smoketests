@@ -71,10 +71,11 @@ src/compander/  D1: curves (operator + baselines), quantize (encode/decode/D(g))
                 criteria.py (Go/No-Go decision), diagnostics (post-hoc checks of notebook 01, no verdict)
 src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform), data (benchmarks,
                 prompt, letter parser, image cache), positions (the LCPF operator), qwen_hooks (RoPE
-                hooks), qwen (load/generate), conditions (notebook 04 pixels + fields), instrument (metrics),
+                hooks), qwen (load/generate), conditions (pixels + position fields per condition), instrument
+                (metrics), runs (reuse of finished runs' predictions), lora (notebook 06 LoRA probe),
                 criteria.py (Go/No-Go decisions)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main,
-                05_lcpf_k_sweep
+                05_lcpf_k_sweep, 06_lcpf_lora_probe
 scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py, diagnose_compander.py,
                 attribute_compander.py (notebook 01 post-hoc diagnostics)
 scripts/notebook_cells/  stage cells per notebook (percent format), compiled into notebooks/*.ipynb
@@ -228,3 +229,22 @@ the test items.
   settings, GPU and dtype all match; `reference_run: None` recomputes them).
 - Verdict: the same rule as notebook 04 (`decide_main`), with the dev-chosen k as the only LCPF condition.
   Also reported: dev accuracy and recovery for every k and view, and LCPF vs the dev-chosen rectification (paired).
+
+### D2 lcpf, notebook 06 (LoRA probe; written per Prompt 6's BORDERLINE branch, run only after Umair decides)
+
+Three arms differ only in the position field: **default** grid (condition B), **FishRoPE** (closest prior work,
+Ahuja et al., arXiv 2604.10391), **LCPF** with notebook 05's dev-chosen k (`lcpf_k` in the config; the notebook
+refuses to run while it is None). Each arm: fresh base model -> zero-shot answers on notebook 04's 1,200 fisheye test
+items -> LoRA (rank 16, alpha 32, dropout 0.05, on ViT `qkv` + LLM `q_proj`/`v_proj`, identical init) on the same
+5,000 fisheye-warped COCO train2017 captions (prompt "Describe this image in one sentence.", 1 epoch, AdamW 2e-4,
+warmup 5% + cosine, grad accumulation 8, gradient checkpointing) -> adapted answers. Needs bf16 (L4/A100); refuses
+fp16. Resumable mid-training (adapter + optimizer + scheduler every 1,000 examples). Budget ~3-3.5 L4-hours.
+- FishRoPE, reproduced literally (paper Eqs. 1-4, read 2026-12-13): per patch centre, θ from the lens model and
+  φ = atan2(v − c_y, u − c_x) ∈ [−π, π], in radians, unscaled; half of each q/k rotated by θ·ω, half by φ·ω,
+  ω_i = 10000^(−2i/(d/2)). Qwen's ViT RoPE has the same equal split and frequencies, so θ fills the h slot and φ the
+  w slot. Unspecified in the paper and kept literal: no θ scaling, no handling of φ's wrap at ±π. LLM ids default
+  (FishRoPE defines encoder positions only). It is NOT the default grid: (θ, φ) is a polar position map.
+- Verdict (`decide_lora`, proposed 2026-12-13, to be confirmed before the run): GO if adapted LCPF beats adapted
+  default and adapted FishRoPE (paired diff > 0, McNemar p < 0.05 each); NO-GO if adapted LCPF is not > 1 pp above
+  adapted default; otherwise BORDERLINE. Reported: zero-shot and adapted accuracy per arm and task, paired
+  comparisons between arms in both phases, adaptation gain per arm, training loss.

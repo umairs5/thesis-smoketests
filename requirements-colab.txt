@@ -12,3 +12,4 @@ qwen-vl-utils==0.0.14
 rawpy==0.28.0
 datasets==4.8.5
 gdown==5.2.0
+peft==0.17.1

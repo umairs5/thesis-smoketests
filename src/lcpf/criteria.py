@@ -47,3 +47,25 @@ def decide_main(metrics: dict[str, Any]) -> tuple[Verdict, str]:
     if p < MAIN_ALPHA and recovery >= MAIN_GO_RECOVERY:
         return "GO", facts
     return "BORDERLINE", f"{facts}. Per Prompt 6: write (do not run) the LoRA probe script; Umair decides"
+
+
+LORA_MIN_DIFF = 0.01  # adapted LCPF must beat adapted default by more than 1 pp
+
+
+def decide_lora(metrics: dict[str, Any]) -> tuple[Verdict, str]:
+    """Notebook 06 (LoRA probe; rule proposed 2026-12-13, to be confirmed before the run).
+
+    GO: after adaptation LCPF beats both default and FishRoPE positions (paired diff > 0, McNemar p < 0.05
+    for each). NO-GO: adapted LCPF is not more than 1 pp above adapted default. Otherwise BORDERLINE.
+    """
+    vs_def = metrics["comparisons"]["adapted:lcpf_vs_default"]
+    vs_fish = metrics["comparisons"]["adapted:lcpf_vs_fishrope"]
+    d_def, p_def = vs_def["accuracy_diff"]["point"], vs_def["mcnemar_p"]
+    d_fish, p_fish = vs_fish["accuracy_diff"]["point"], vs_fish["mcnemar_p"]
+    facts = (f"adapted LCPF vs default {d_def * 100:+.1f} pp (p={p_def:.3g}), "
+             f"vs FishRoPE {d_fish * 100:+.1f} pp (p={p_fish:.3g})")
+    if d_def <= LORA_MIN_DIFF:
+        return "NO-GO", f"adapted LCPF is not > {LORA_MIN_DIFF * 100:.0f} pp above adapted default: {facts}"
+    if d_def > 0 and p_def < MAIN_ALPHA and d_fish > 0 and p_fish < MAIN_ALPHA:
+        return "GO", facts
+    return "BORDERLINE", facts

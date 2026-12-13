@@ -2,8 +2,9 @@
 
 pixels: "clean" (the pinhole source), "fisheye" (equidistant warp, θ_max at the source corner)
 or "rectified" (the fisheye re-projected to a pinhole view with corners at θ_limit).
-An LCPF condition (k set) sees fisheye pixels and gets lcpf_field(k) on `target`; every other
-condition runs the stock model (no hooks).
+An LCPF condition (k set) sees fisheye pixels and gets lcpf_field(k) on `target`; a FishRoPE
+condition (positions = "fishrope") sees fisheye pixels and gets the FishRoPE (θ, φ) positions on the
+ViT; every other condition runs the stock model (no hooks).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any, Literal
 import numpy as np
 
 from src.lcpf.lens import EquidistantFisheye, default_rectified_view, rectify, warp_to_fisheye
-from src.lcpf.positions import FieldFn, lcpf_field_fn
+from src.lcpf.positions import FieldFn, fishrope_field_fn, lcpf_field_fn
 from src.lcpf.qwen_hooks import mode_fields
 
 Pixels = Literal["clean", "fisheye", "rectified"]
@@ -38,6 +39,7 @@ class Condition:
     k: float | None = None
     target: Target = "both"
     theta_limit_deg: float | None = None  # rectified only: overrides FisheyeSetup.rectified_theta_limit_deg
+    fishrope: bool = False  # FishRoPE baseline positions on the ViT (fisheye pixels only)
 
     @property
     def is_lcpf(self) -> bool:
@@ -45,7 +47,7 @@ class Condition:
 
     @classmethod
     def from_config(cls, name: str, cfg: dict[str, Any]) -> "Condition":
-        unknown = set(cfg) - {"pixels", "k", "target", "theta_limit_deg"}
+        unknown = set(cfg) - {"pixels", "k", "target", "theta_limit_deg", "positions"}
         if unknown:
             raise ValueError(f"condition {name}: unknown keys {sorted(unknown)}")
         pixels = cfg["pixels"]
@@ -62,7 +64,13 @@ class Condition:
         limit = cfg.get("theta_limit_deg")
         if limit is not None and (pixels != "rectified" or not 0.0 < float(limit) < 90.0):
             raise ValueError(f"condition {name}: theta_limit_deg needs rectified pixels and a value in (0, 90)")
-        return cls(name, pixels, None if k is None else float(k), target, None if limit is None else float(limit))
+        positions = cfg.get("positions")
+        if positions not in (None, "fishrope"):
+            raise ValueError(f"condition {name}: unknown positions {positions!r}")
+        if positions == "fishrope" and (pixels != "fisheye" or k is not None):
+            raise ValueError(f"condition {name}: FishRoPE needs fisheye pixels and no k")
+        return cls(name, pixels, None if k is None else float(k), target, None if limit is None else float(limit),
+                   positions == "fishrope")
 
 
 def parse_conditions(cfg: dict[str, dict[str, Any]]) -> list[Condition]:
@@ -83,7 +91,10 @@ def condition_image(image: np.ndarray, cond: Condition, setup: FisheyeSetup) -> 
 
 
 def condition_hooks(cond: Condition, image_size: tuple[int, int], setup: FisheyeSetup) -> dict[str, FieldFn | None]:
-    """position_hooks kwargs: stock for non-LCPF conditions; LCPF beyond θ_max saturates (black corners)."""
+    """position_hooks kwargs: stock for plain conditions; LCPF beyond θ_max saturates (black corners);
+    FishRoPE on the ViT only."""
+    if cond.fishrope:
+        return {"vit": fishrope_field_fn(setup.lens(*image_size), image_size), "llm": None}
     if not cond.is_lcpf:
         return {"vit": None, "llm": None}
     lens = setup.lens(*image_size)

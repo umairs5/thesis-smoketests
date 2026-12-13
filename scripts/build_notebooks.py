@@ -137,6 +137,40 @@ SPECS = (
             "n_bootstrap": 10000,
         },
     ),
+    NotebookSpec(
+        "06_lcpf_lora_probe.ipynb",
+        "lcpf_lora_probe",
+        "src.lcpf.criteria:decide_lora",
+        "D2 LCPF: LoRA probe, default vs FishRoPE vs LCPF positions after light adaptation",
+        (),
+        {
+            "model": "Qwen/Qwen2.5-VL-3B-Instruct",
+            "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3",
+            "min_pixels": 256 * 28 * 28,
+            "max_pixels": 1280 * 28 * 28,
+            "n_cvbench": 600,  # test split = notebook 04's
+            "n_whatsup": 600,
+            "theta_max_deg": 80.0,
+            "framing": "contain",
+            "rectified_theta_limit_deg": 60.0,  # unused here (no rectified arm)
+            "lcpf_k": None,  # set to notebook 05's dev-chosen k before running
+            "lcpf_target": "both",
+            "train": {
+                "n_samples": 5000,
+                "prompt": "Describe this image in one sentence.",
+                "rank": 16,
+                "alpha": 32,
+                "dropout": 0.05,
+                "lr": 2e-4,
+                "warmup_frac": 0.05,
+                "grad_accum": 8,
+                "max_grad_norm": 1.0,
+                "checkpoint_every": 1000,
+            },
+            "max_new_tokens": 8,
+            "n_bootstrap": 10000,
+        },
+    ),
 )
 
 SETUP_CELL = '''\

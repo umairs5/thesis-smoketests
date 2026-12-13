@@ -159,3 +159,23 @@ def lcpf_field_fn(
     lens: Lens, image_size: tuple[int, int], k: float, theta_limit: float | None = None, round_ids: bool = False
 ) -> FieldFn:
     return lambda gh, gw: lcpf_field(gh, gw, lens, image_size, k, theta_limit, round_ids)
+
+
+def fishrope_field(
+    gh: int, gw: int, lens: Lens, image_size: tuple[int, int], patch: int = PATCH_SIZE, merge: int = MERGE_SIZE
+) -> PositionField:
+    """FishRoPE baseline (Ahuja et al., arXiv 2604.10391, Eqs. 1-4), reproduced literally for the ViT.
+
+    Per patch centre (u, v): θ from the lens model, φ = atan2(v − c_y, u − c_x) ∈ [−π, π], both in
+    radians and unscaled (the paper specifies no scaling). The paper rotates half of each q/k by θ·ω and
+    the other half by φ·ω with ω_i = 10000^(−2i/(d/2)); Qwen's ViT RoPE has the same equal split and
+    frequencies, so θ goes in the h slot and φ in the w slot. φ's wrap at ±π is left as in the paper
+    (unspecified there). LLM ids stay the default grid: FishRoPE defines encoder positions only.
+    """
+    _check_grid(gh, gw, merge)
+    theta, phi = lens.unproject(patch_centers(gh, gw, image_size, patch))
+    return PositionField(np.stack([theta, phi], axis=-1), default_grid(gh // merge, gw // merge))
+
+
+def fishrope_field_fn(lens: Lens, image_size: tuple[int, int]) -> FieldFn:
+    return lambda gh, gw: fishrope_field(gh, gw, lens, image_size)

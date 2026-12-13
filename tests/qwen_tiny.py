@@ -39,3 +39,18 @@ class FakeProcessor:
 
     def batch_decode(self, tokens, skip_special_tokens=True):
         return ["ABCD"[int(t[0]) % 4] for t in tokens]
+
+
+class FakeTrainProcessor(FakeProcessor):
+    """Like FakeProcessor, but the chat template keeps the assistant turn and text is tokenized per
+    character, so prompt tokens are an exact prefix of prompt + answer tokens (as with the real template)."""
+
+    def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=True):
+        parts = [("U:" if m["role"] == "user" else "A:") + "".join(c.get("text", "") for c in m["content"]) for m in messages]
+        return "".join(parts) + ("A:" if add_generation_prompt else "")
+
+    def __call__(self, text, images, return_tensors="pt"):
+        out = super().__call__(text, images, return_tensors)
+        prefix = out["input_ids"][0, :-2].tolist()
+        ids = prefix + [200 + ord(ch) % 100 for ch in text[0]]
+        return {**out, "input_ids": torch.tensor([ids]), "attention_mask": torch.ones(1, len(ids), dtype=torch.long)}

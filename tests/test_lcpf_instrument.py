@@ -157,3 +157,30 @@ def test_main_metrics_requires_conditions():
     runs = runs_from({"A": [0] * 20, "B": [0] * 20}, its)
     with pytest.raises(KeyError):
         main_metrics(its, runs, "A", "B", ["C"], n_resamples=50)
+
+
+def test_lora_metrics_and_decision():
+    from src.lcpf.criteria import decide_lora
+    from src.lcpf.instrument import lora_metrics
+
+    its = mixed_items()
+    truth = [it.answer_index for it in its]
+    wrong = [1 - t for t in truth]
+    preds = {
+        "zeroshot:default": wrong[:10] + truth[10:], "zeroshot:fishrope": wrong[:12] + truth[12:], "zeroshot:lcpf": wrong[:8] + truth[8:],
+        "adapted:default": wrong[:8] + truth[8:], "adapted:fishrope": wrong[:8] + truth[8:], "adapted:lcpf": wrong[:1] + truth[1:],
+    }
+    m = lora_metrics(its, runs_from(preds, its), ["default", "fishrope", "lcpf"], n_resamples=100)
+    assert m["accuracy"]["adapted:lcpf"]["all"]["point"] == pytest.approx(0.95)
+    assert m["comparisons"]["adapted:lcpf_vs_default"]["accuracy_diff"]["point"] == pytest.approx(0.35)
+    assert m["adaptation_gain"]["fishrope"]["accuracy_diff"]["point"] == pytest.approx(0.2)
+    assert set(m["comparisons"]) == {f"{ph}:{a}" for ph in ("zeroshot", "adapted")
+                                     for a in ("lcpf_vs_default", "lcpf_vs_fishrope", "fishrope_vs_default")}
+    verdict, reason = decide_lora(m)
+    assert verdict == "GO", reason  # 7 discordant pairs, all for LCPF: p = 0.0156
+    m["comparisons"]["adapted:lcpf_vs_fishrope"]["mcnemar_p"] = 0.2
+    assert decide_lora(m)[0] == "BORDERLINE"
+    m["comparisons"]["adapted:lcpf_vs_default"]["accuracy_diff"]["point"] = 0.01
+    assert decide_lora(m)[0] == "NO-GO"
+    with pytest.raises(KeyError):
+        lora_metrics(its, runs_from({"adapted:lcpf": truth}, its), ["lcpf"], n_resamples=50)

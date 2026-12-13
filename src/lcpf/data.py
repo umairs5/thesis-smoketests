@@ -14,6 +14,8 @@ import hashlib
 import json
 import re
 import tarfile
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
@@ -37,6 +39,8 @@ WHATSUP_FILES = {  # name -> (Google Drive file id, kind); from the authors' off
     "controlled_clevr.tar.gz": ("13jdBpg8t3NqW3jrL6FK8HO93vwsUjDxG", "tar"),
 }
 COCO_VAL2017_URL = "http://images.cocodataset.org/val2017/{image_id:012d}.jpg"
+COCO_TRAIN2017_URL = "http://images.cocodataset.org/train2017/{image_id:012d}.jpg"
+COCO_ANNOTATIONS_ZIP = "http://images.cocodataset.org/annotations/annotations_trainval2017.zip"
 
 
 @dataclass(frozen=True)
@@ -265,6 +269,58 @@ def fetch_coco_images(root: Path, items: list[MCItem]) -> None:
         target = root / it.image_ref
         if not target.exists():
             download_file(COCO_VAL2017_URL.format(image_id=it.meta["coco_id"]), target)
+
+
+# ---------------------------------------------------------------- COCO captions (LoRA probe training data)
+
+
+@dataclass(frozen=True)
+class CaptionSample:
+    image_id: int  # COCO train2017 (disjoint from the val2017 images used by What'sUp)
+    caption: str
+
+
+def fetch_coco_train_captions(root: Path) -> Path:
+    """captions_train2017.json from the official annotations zip (downloaded once). Returns its path."""
+    target = root / "captions_train2017.json"
+    if target.exists():
+        return target
+    zip_path = root / "annotations_trainval2017.zip"
+    if not zip_path.exists():
+        download_file(COCO_ANNOTATIONS_ZIP, zip_path, timeout=600.0)
+    with zipfile.ZipFile(zip_path) as zf:
+        data = zf.read("annotations/captions_train2017.json")
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(target)
+    return target
+
+
+def select_caption_samples(captions: dict[str, Any], n: int, seed: int) -> list[CaptionSample]:
+    """n distinct images and one caption each, both seeded, from a COCO captions JSON."""
+    by_image: dict[int, list[str]] = {}
+    for ann in captions["annotations"]:
+        by_image.setdefault(int(ann["image_id"]), []).append(str(ann["caption"]).strip())
+    ids = sorted(by_image)
+    if len(ids) < n:
+        raise ValueError(f"only {len(ids)} captioned images, need {n}")
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in rng.choice(len(ids), n, replace=False):
+        caps = sorted(by_image[ids[i]])
+        out.append(CaptionSample(ids[i], caps[int(rng.integers(len(caps)))]))
+    return out
+
+
+def fetch_coco_train_images(root: Path, image_ids: list[int], workers: int = 16) -> None:
+    """Download the given COCO train2017 images (parallel; any failure raises)."""
+    todo = [i for i in image_ids if not (root / f"{i:012d}.jpg").exists()]
+
+    def fetch(image_id: int) -> None:
+        download_file(COCO_TRAIN2017_URL.format(image_id=image_id), root / f"{image_id:012d}.jpg")
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(fetch, todo))
 
 
 # ---------------------------------------------------------------- image cache
