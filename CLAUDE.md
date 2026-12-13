@@ -64,12 +64,12 @@ src/compander/  D1: curves (operator + baselines), quantize (encode/decode/D(g))
                 isp (fixed differentiable ISP), unprocess (synthetic RAW fallback), pascalraw (data),
                 records (ImageRecord on the integer code grid), sensitivity (DINOv2 + Hutchinson probes),
                 evaluate (curve sets, code LUTs, metrics), pipeline (per-image steps), plots,
-                criteria.py (Go/No-Go decision)
+                criteria.py (Go/No-Go decision), diagnostics (post-hoc checks of notebook 01, no verdict)
 src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform), data (benchmarks,
                 prompt, letter parser, image cache), positions (the LCPF operator), qwen_hooks (RoPE
                 hooks), qwen (load/generate), instrument (metrics), criteria.py (Go/No-Go decisions)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
-scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py
+scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py, diagnose_compander.py
 scripts/notebook_cells/  stage cells per notebook (percent format), compiled into notebooks/*.ipynb
 tests/          pytest, CPU only
 results/        downloaded run summaries (JSON)
