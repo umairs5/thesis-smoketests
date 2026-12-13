@@ -28,6 +28,12 @@ def test_condition_image_matches_lens_functions():
     rect = condition_image(img, Condition("F", "rectified"), SETUP)
     np.testing.assert_array_equal(rect, rectify(fish, lens, default_rectified_view(lens, 60.0)))
     assert fish.shape == rect.shape == img.shape and fish[0, 0].sum() == 0  # contain: black corner
+    wide = condition_image(img, Condition.from_config("F75", {"pixels": "rectified", "theta_limit_deg": 75}), SETUP)
+    np.testing.assert_array_equal(wide, rectify(fish, lens, default_rectified_view(lens, 75.0)))
+    assert not np.array_equal(wide, rect)
+    for bad in ({"pixels": "fisheye", "theta_limit_deg": 70}, {"pixels": "rectified", "theta_limit_deg": 95}):
+        with pytest.raises(ValueError):
+            Condition.from_config("x", bad)
 
 
 def test_condition_hooks():

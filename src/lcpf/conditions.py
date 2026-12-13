@@ -37,6 +37,7 @@ class Condition:
     pixels: Pixels
     k: float | None = None
     target: Target = "both"
+    theta_limit_deg: float | None = None  # rectified only: overrides FisheyeSetup.rectified_theta_limit_deg
 
     @property
     def is_lcpf(self) -> bool:
@@ -44,7 +45,7 @@ class Condition:
 
     @classmethod
     def from_config(cls, name: str, cfg: dict[str, Any]) -> "Condition":
-        unknown = set(cfg) - {"pixels", "k", "target"}
+        unknown = set(cfg) - {"pixels", "k", "target", "theta_limit_deg"}
         if unknown:
             raise ValueError(f"condition {name}: unknown keys {sorted(unknown)}")
         pixels = cfg["pixels"]
@@ -58,7 +59,10 @@ class Condition:
         target = cfg.get("target", "both")
         if target not in ("vit", "llm", "both"):
             raise ValueError(f"condition {name}: unknown target {target!r}")
-        return cls(name, pixels, None if k is None else float(k), target)
+        limit = cfg.get("theta_limit_deg")
+        if limit is not None and (pixels != "rectified" or not 0.0 < float(limit) < 90.0):
+            raise ValueError(f"condition {name}: theta_limit_deg needs rectified pixels and a value in (0, 90)")
+        return cls(name, pixels, None if k is None else float(k), target, None if limit is None else float(limit))
 
 
 def parse_conditions(cfg: dict[str, dict[str, Any]]) -> list[Condition]:
@@ -74,7 +78,8 @@ def condition_image(image: np.ndarray, cond: Condition, setup: FisheyeSetup) -> 
     fisheye = warp_to_fisheye(image, lens)
     if cond.pixels == "fisheye":
         return fisheye
-    return rectify(fisheye, lens, default_rectified_view(lens, setup.rectified_theta_limit_deg))
+    limit = setup.rectified_theta_limit_deg if cond.theta_limit_deg is None else cond.theta_limit_deg
+    return rectify(fisheye, lens, default_rectified_view(lens, limit))
 
 
 def condition_hooks(cond: Condition, image_size: tuple[int, int], setup: FisheyeSetup) -> dict[str, FieldFn | None]:

@@ -111,6 +111,45 @@ def test_main_metrics_and_decision():
     assert verdict == "NO-GO" and "within" in reason
 
 
+def test_best_by_accuracy_and_paired_comparison():
+    from src.lcpf.instrument import best_by_accuracy, paired_comparison
+
+    its = mixed_items()
+    truth = [it.answer_index for it in its]
+    wrong = [1 - t for t in truth]
+    runs = runs_from({"x": wrong[:4] + truth[4:], "y": wrong[:4] + truth[4:], "z": wrong[:10] + truth[10:]}, its)
+    assert best_by_accuracy(its, runs, ["x", "y", "z"]) == "x" and best_by_accuracy(its, runs, ["y", "x"]) == "y"
+    with pytest.raises(ValueError):
+        best_by_accuracy(its, runs, [])
+    c = paired_comparison(its, runs, "x", "z", n_resamples=100)
+    assert c["accuracy_diff"]["point"] == pytest.approx(0.3) and c["n_x_only_correct"] == 6 and c["n_z_only_correct"] == 0
+
+
+def test_load_reference_predictions(tmp_path):
+    from src.common.io import save_json
+    from src.lcpf.runs import load_reference_predictions
+
+    instrument = {"model": "m@r", "min_pixels": 1, "max_pixels": 2, "decoding": "greedy", "fisheye": {"framing": "contain"}}
+    conds = {"A": {"pixels": "clean"}, "B": {"pixels": "fisheye"}}
+    save_json(tmp_path / "summary.json", {"env": {"gpu": "T4", "dtype": "float16"}, "metrics": {**instrument, "conditions": conds}})
+    save_json(tmp_path / "items.json", ["i1", "i2"])
+    for name in conds:
+        store = JsonlStore(tmp_path / f"preds_{name}.jsonl")
+        for i in ("i1", "i2"):
+            store.add({"item_id": i, "pred": 0, "correct": True})
+    out = load_reference_predictions(tmp_path, ["A", "B"], ["i1", "i2"], conds, instrument, "T4", "float16")
+    assert set(out) == {"A", "B"} and set(out["A"]) == {"i1", "i2"}
+    bad_cases = [
+        (["i1", "i2"], conds, instrument, "L4", "bfloat16"),
+        (["i2", "i1"], conds, instrument, "T4", "float16"),
+        (["i1", "i2"], {**conds, "B": {"pixels": "rectified"}}, instrument, "T4", "float16"),
+        (["i1", "i2"], conds, {**instrument, "max_pixels": 3}, "T4", "float16"),
+    ]
+    for ids, cs, inst, gpu, dtype in bad_cases:
+        with pytest.raises(ValueError, match="cannot reuse"):
+            load_reference_predictions(tmp_path, ["A", "B"], ids, cs, inst, gpu, dtype)
+
+
 def test_main_metrics_requires_conditions():
     from src.lcpf.instrument import main_metrics
 

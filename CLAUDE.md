@@ -5,6 +5,10 @@ is worth a full thesis chapter.
 
 ## The two ideas
 
+**Status (2026-12-13): D2 is the thesis direction; D1 is dropped.** D1's notebook 01 came back BORDERLINE, and
+post-hoc diagnostics showed that with subtractive dither the proposed curve only ties a log curve, so the
+high-resolution theory does not describe the instrument. D1 code stays for the record; build nothing new for it.
+
 **D1 "compander": sensitivity-optimal ADC companding.** When RAW sensor data is captured
 at very low bit depth (e.g. 2–6 bits), the companding curve decides which intensities
 get quantization levels. This test shapes that curve by the frozen DINOv2 encoder's
@@ -69,7 +73,8 @@ src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform),
                 prompt, letter parser, image cache), positions (the LCPF operator), qwen_hooks (RoPE
                 hooks), qwen (load/generate), conditions (notebook 04 pixels + fields), instrument (metrics),
                 criteria.py (Go/No-Go decisions)
-notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
+notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main,
+                05_lcpf_k_sweep
 scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py, diagnose_compander.py,
                 attribute_compander.py (notebook 01 post-hoc diagnostics)
 scripts/notebook_cells/  stage cells per notebook (percent format), compiled into notebooks/*.ipynb
@@ -208,3 +213,18 @@ for every condition. Equidistant fisheye, θ_max = 80° at the source corner, fr
   answers correctly, and among items correct on both the share it gets wrong.
 - Notebook 03 result (T4, fp16, 2026-12-13): GO, ViT mirror changed 85.5% of answers, LLM mirror 0.0%. The LLM
   image ids look inert for left/right, so D vs E is expected to be close.
+- Result (T4, fp16, run `lcpf_main/20261213T153137Z`): BORDERLINE. G = 24.1 pp; C (k = 1.1) +4.2 pp, p = 1e-4,
+  recovery 17%; D/E (k = 2) about 0; F (rectified 60°) −9.8 pp vs B.
+
+### D2 lcpf, notebook 05 (k and rectification chosen on dev, confirmed on test)
+
+Notebook 04's BORDERLINE had a strong k trend (k = 2 ≈ 0, k = 1.1 = +4.2 pp), and its rectification baseline was a
+single 60° view. Notebook 05 chooses both on a **dev split disjoint from notebook 04's 1,200 test items** (balanced
+remainder: up to 150 per CV-Bench task and per What'sUp side), then evaluates only the two chosen conditions on
+the test items.
+- Dev conditions: A, B, LCPF k ∈ {1.5, 1.3, 1.2, 1.1, 1.05, 1.0} (ViT + LLM), rectified views with corners at
+  θ ∈ {60°, 70°, 75°}. Selection: highest dev accuracy; ties go to the earlier grid entry (milder k, 60° view).
+- Test: A and B are reused from notebook 04 (`src/lcpf/runs.py` refuses unless items, conditions, instrument
+  settings, GPU and dtype all match; `reference_run: None` recomputes them).
+- Verdict: the same rule as notebook 04 (`decide_main`), with the dev-chosen k as the only LCPF condition.
+  Also reported: dev accuracy and recovery for every k and view, and LCPF vs the dev-chosen rectification (paired).

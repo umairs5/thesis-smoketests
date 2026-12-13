@@ -137,6 +137,22 @@ def select_balanced(
     return chosen
 
 
+def select_disjoint(
+    items: list[MCItem], exclude: set[str], key: Callable[[MCItem], str], per_group_max: int, seed: int
+) -> list[MCItem]:
+    """Balanced seeded sample from the items not in `exclude` (e.g. a dev split beside a test split).
+
+    Per group: min(per_group_max, size of the smallest remaining group). Raises if a group is empty.
+    """
+    pool = [i for i in items if i.item_id not in exclude]
+    sizes: dict[str, int] = {}
+    for it in pool:
+        sizes[key(it)] = sizes.get(key(it), 0) + 1
+    if not sizes or min(sizes.values()) == 0:
+        raise ValueError("no items left after excluding the test split")
+    return select_balanced(pool, key, min(per_group_max, min(sizes.values())), seed)
+
+
 def select_cvbench(items: list[MCItem], n_total: int = 600, seed: int = 0) -> list[MCItem]:
     """Balanced over CVBENCH_TASKS (n_total / 2 each)."""
     wanted = [i for i in items if i.task in CVBENCH_TASKS]

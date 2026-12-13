@@ -111,6 +111,32 @@ SPECS = (
             "n_bootstrap": 10000,
         },
     ),
+    NotebookSpec(
+        "05_lcpf_k_sweep.ipynb",
+        "lcpf_k_sweep",
+        "src.lcpf.criteria:decide_main",
+        "D2 LCPF: choose k and the rectified view on a dev split, confirm on notebook 04's test items",
+        (),
+        {
+            "model": "Qwen/Qwen2.5-VL-3B-Instruct",
+            "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3",
+            "min_pixels": 256 * 28 * 28,
+            "max_pixels": 1280 * 28 * 28,
+            "n_cvbench": 600,  # test split = notebook 04's
+            "n_whatsup": 600,
+            "dev_per_group_max": 150,  # dev: up to 150 per CV-Bench task and per What'sUp side, disjoint from test
+            "theta_max_deg": 80.0,
+            "framing": "contain",
+            "rectified_theta_limit_deg": 60.0,  # notebook 04's F (kept for the reuse check)
+            "reference_conditions": {"A_clean": {"pixels": "clean"}, "B_fisheye": {"pixels": "fisheye"}},
+            "k_grid": [1.5, 1.3, 1.2, 1.1, 1.05, 1.0],  # milder first: dev ties go to the larger k
+            "rect_grid_deg": [60.0, 70.0, 75.0],
+            "lcpf_target": "both",
+            "reference_run": "/content/drive/MyDrive/thesis_smoketests/lcpf_main/20261213T153137Z",  # None: recompute A, B
+            "max_new_tokens": 8,
+            "n_bootstrap": 10000,
+        },
+    ),
 )
 
 SETUP_CELL = '''\

@@ -121,7 +121,7 @@ def main_metrics(
             "n_cond_only_correct": test.n_a_only,
             "n_fisheye_only_correct": test.n_b_only,
         }
-    best = max(lcpf, key=lambda c: (correct[c].mean(), -lcpf.index(c)))
+    best = best_by_accuracy(items, runs, lcpf)
     out["best_lcpf"] = best
     out["recovery"] = {}
     for s, m in subsets.items():
@@ -136,3 +136,26 @@ def main_metrics(
         "best_lcpf_breaks": None if not intact.any() else float(1.0 - l[intact].mean()),
     }
     return out
+
+
+def best_by_accuracy(items: list[MCItem], runs: Mapping[str, Mapping[str, Mapping[str, Any]]], names: list[str]) -> str:
+    """Condition with the highest accuracy over `items`; ties go to the earliest name in `names`."""
+    if not names:
+        raise ValueError("no conditions to choose from")
+    acc = {n: condition_arrays(items, runs[n])[1].mean() for n in names}
+    return max(names, key=lambda n: (acc[n], -names.index(n)))
+
+
+def paired_comparison(
+    items: list[MCItem], runs: Mapping[str, Mapping[str, Mapping[str, Any]]], a: str, b: str,
+    n_resamples: int = 10_000, seed: int = 0,
+) -> dict[str, Any]:
+    """Acc(a) − Acc(b) on the same items (paired bootstrap CI) and McNemar."""
+    ca, cb = condition_arrays(items, runs[a])[1], condition_arrays(items, runs[b])[1]
+    test = mcnemar(ca, cb)
+    return {
+        "accuracy_diff": paired_bootstrap_diff_ci(ca.astype(float), cb.astype(float), n_resamples=n_resamples, seed=seed).as_dict(),
+        "mcnemar_p": test.p_value,
+        f"n_{a}_only_correct": test.n_a_only,
+        f"n_{b}_only_correct": test.n_b_only,
+    }

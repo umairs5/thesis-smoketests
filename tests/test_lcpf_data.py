@@ -98,3 +98,16 @@ def test_cached_image_roundtrip(tmp_path):
     assert len(calls) == 1
     with pytest.raises(ValueError):
         cached_image(tmp_path / "bad.png", lambda: np.zeros((4, 4), np.float32))
+
+
+def test_select_disjoint_balances_the_remainder():
+    from src.lcpf.data import select_disjoint
+
+    pool = items("Relation", 10) + items("Count", 6)
+    exclude = {f"Count_{i}" for i in range(4)} | {"Relation_0"}
+    sel = select_disjoint(pool, exclude, lambda i: i.task, per_group_max=5, seed=0)
+    assert sum(i.task == "Count" for i in sel) == 2 and sum(i.task == "Relation" for i in sel) == 2  # min remaining = 2
+    assert not exclude & {i.item_id for i in sel}
+    assert len(select_disjoint(pool, set(), lambda i: i.task, per_group_max=3, seed=0)) == 6
+    with pytest.raises(ValueError):
+        select_disjoint(pool, {i.item_id for i in pool}, lambda i: i.task, 5, 0)
