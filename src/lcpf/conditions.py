@@ -17,8 +17,10 @@ import numpy as np
 from src.lcpf.lens import EquidistantFisheye, default_rectified_view, rectify, warp_to_fisheye
 from src.lcpf.positions import FieldFn, fishrope_field_fn, lcpf_field_fn
 from src.lcpf.qwen_hooks import mode_fields
+from src.lcpf.tangent import processor_size, tangent_mosaic
 
-Pixels = Literal["clean", "fisheye", "rectified"]
+Pixels = Literal["clean", "fisheye", "rectified", "tangent_grid", "tangent_esa"]
+TANGENT_PIXELS = ("tangent_grid", "tangent_esa")
 Target = Literal["vit", "llm", "both"]
 
 
@@ -27,6 +29,8 @@ class FisheyeSetup:
     theta_max_deg: float  # θ at the source corner
     framing: Literal["corner", "contain"]
     rectified_theta_limit_deg: float  # corners of the rectified pinhole view
+    min_pixels: int | None = None  # Qwen processor range; required for tangent mosaics (built at its size)
+    max_pixels: int | None = None
 
     def lens(self, width: int, height: int) -> EquidistantFisheye:
         return EquidistantFisheye.from_size(width, height, self.theta_max_deg, self.framing)
@@ -51,11 +55,11 @@ class Condition:
         if unknown:
             raise ValueError(f"condition {name}: unknown keys {sorted(unknown)}")
         pixels = cfg["pixels"]
-        if pixels not in ("clean", "fisheye", "rectified"):
+        if pixels not in ("clean", "fisheye", "rectified", *TANGENT_PIXELS):
             raise ValueError(f"condition {name}: unknown pixels {pixels!r}")
         k = cfg.get("k")
-        if k is not None and (pixels != "fisheye" or float(k) < 1.0):
-            raise ValueError(f"condition {name}: LCPF needs fisheye pixels and k >= 1")
+        if k is not None and (pixels not in ("fisheye", *TANGENT_PIXELS) or float(k) < 1.0):
+            raise ValueError(f"condition {name}: LCPF needs fisheye or tangent pixels and k >= 1")
         if "target" in cfg and k is None:
             raise ValueError(f"condition {name}: 'target' only applies to LCPF conditions")
         target = cfg.get("target", "both")
@@ -86,6 +90,12 @@ def condition_image(image: np.ndarray, cond: Condition, setup: FisheyeSetup) -> 
     fisheye = warp_to_fisheye(image, lens)
     if cond.pixels == "fisheye":
         return fisheye
+    if cond.pixels in TANGENT_PIXELS:
+        if setup.min_pixels is None or setup.max_pixels is None:
+            raise ValueError("tangent mosaics need FisheyeSetup.min_pixels and max_pixels (the processor's range)")
+        out_h, out_w = processor_size(height, width, setup.min_pixels, setup.max_pixels)
+        layout = "grid" if cond.pixels == "tangent_grid" else "esa"
+        return tangent_mosaic(fisheye, lens, (out_w, out_h), layout, lens.theta_max)
     limit = setup.rectified_theta_limit_deg if cond.theta_limit_deg is None else cond.theta_limit_deg
     return rectify(fisheye, lens, default_rectified_view(lens, limit))
 

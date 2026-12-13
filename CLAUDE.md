@@ -73,9 +73,9 @@ src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform),
                 prompt, letter parser, image cache), positions (the LCPF operator), qwen_hooks (RoPE
                 hooks), qwen (load/generate), conditions (pixels + position fields per condition), instrument
                 (metrics), runs (reuse of finished runs' predictions), lora (notebook 06 LoRA probe),
-                criteria.py (Go/No-Go decisions)
+                tangent (notebook 08 tangent-plane mosaics), figures, criteria.py (Go/No-Go decisions)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main,
-                05_lcpf_k_sweep, 06_lcpf_lora_probe
+                05_lcpf_k_sweep, 06_lcpf_lora_probe, 08_tangent_patch_smoketest
 scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py, diagnose_compander.py,
                 attribute_compander.py (notebook 01 post-hoc diagnostics)
 scripts/notebook_cells/  stage cells per notebook (percent format), compiled into notebooks/*.ipynb
@@ -132,6 +132,32 @@ rope_theta 1e6, mrope_section [16, 24, 24] (t/h/w), tokens_per_second 2.
   default grid coordinates (so k = ∞ gives s = 1 and the default grid bit-exactly); merged-token LLM ids are
   (mean of the 4 patch positions − 0.5) / 2; text ids and rope_deltas stay stock (only intra-image geometry
   changes). Hooks: `src/lcpf/qwen_hooks.py` (`position_hooks`, `mode_fields`).
+
+### D2 follow-up, notebook 08 (tangent-plane patch sampling, "locally rectified tokens")
+
+Spec from Umair 2026-12-14. `src/lcpf/tangent.py`. Qwen2.5-VL turns every 28 x 28 block of its processor-size
+image (smart_resize, multiples of 28) into one LLM token, so the mosaic is built directly at that size: slot (r, c)
+is a 28 x 28 pinhole view of the fisheye on the tangent plane of the slot's ray. Same size and token grid as B
+(CPU-tested against transformers' Qwen2VLImageProcessor).
+- Slot rays: `G_grid` = the fisheye pixel-grid ray of the slot centre; `G_esa` = slot offsets read in a Lambert
+  azimuthal equal-area plane (equal solid angle per slot) scaled so R(θ_max) is the fisheye radius of θ_max.
+  Note: an equidistant fisheye already samples the periphery θ/sinθ times more densely per steradian (1.42 at 80°),
+  so G_esa moves slots towards the centre (60-80° band: 102 vs 120 slots for 640 x 480), not outwards.
+- Tangent basis: yaw then pitch (e_x horizontal, no roll; image-aligned up). Neighbouring frames differ by < 20°
+  inside the content (largest for steep rays near the top/bottom of the cap). Pitch: isotropic, matched to the slot's
+  solid angle (G_grid: its fisheye footprint; G_esa: the equal per-slot solid angle). Bilinear sampling (cv2.remap).
+- CPU checks: pinhole lens centre tile reproduces the pixels exactly; no flips/rotations; local line curvature
+  ~30x lower than raw fisheye. Visual check `results/nb08_samples.png` (5 CV-Bench images): correct orientation;
+  strong seams beyond ~50° (isotropic tiles vs the anisotropic fisheye footprint overlap tangentially and leave
+  radial gaps); the global layout stays fisheye-shaped.
+- Conditions on notebook 04/05's 1,200 test items: A clean, B fisheye, F rectified 75°, G_grid, G_esa, H_lcpf
+  (G_grid + LCPF k = 1.5). A, B (notebook 04) and F (notebook 05, `test/`) are reused only when the session's GPU and
+  dtype equal the reference run's (T4 fp16); otherwise they are recomputed in this run's precision.
+- Verdict (`decide_tangent`, rule by Umair): best = most accurate of G_grid/G_esa/H_lcpf. NO-GO if best gains < 5 pp
+  over B overall; GO if best is within 2 pp of F overall AND >= 5 pp above F on the edge slice; else BORDERLINE. Edge
+  slice: θ > 60° needs object boxes (none exist), so the Rectification-Drop slice (A correct, F wrong) is used. F is
+  0% on that slice by construction (and the slice is selected on F's errors), so the edge condition is nearly
+  automatic; the binding criterion is "within 2 pp of F overall".
 
 ## Coding rules
 

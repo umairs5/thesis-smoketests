@@ -171,6 +171,41 @@ SPECS = (
             "n_bootstrap": 10000,
         },
     ),
+    NotebookSpec(
+        "08_tangent_patch_smoketest.ipynb",
+        "tangent_patch_smoketest",
+        "src.lcpf.criteria:decide_tangent",
+        "D2 follow-up: lens-aware tangent-plane patch sampling (locally rectified 28 x 28 tokens)",
+        (),
+        {
+            "model": "Qwen/Qwen2.5-VL-3B-Instruct",
+            "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3",
+            "min_pixels": 256 * 28 * 28,
+            "max_pixels": 1280 * 28 * 28,
+            "n_cvbench": 600,  # test split = notebooks 04/05
+            "n_whatsup": 600,
+            "theta_max_deg": 80.0,
+            "framing": "contain",
+            "rectified_theta_limit_deg": 60.0,  # notebook 04's default (kept for the reuse check); F is rect_75 below
+            "conditions": {
+                "A_clean": {"pixels": "clean"},
+                "B_fisheye": {"pixels": "fisheye"},
+                "rect_75": {"pixels": "rectified", "theta_limit_deg": 75.0},
+                "G_grid": {"pixels": "tangent_grid"},
+                "G_esa": {"pixels": "tangent_esa"},
+                "H_lcpf": {"pixels": "tangent_grid", "k": 1.5, "target": "both"},  # notebook 05's dev-chosen k
+            },
+            "roles": {"clean": "A_clean", "fisheye": "B_fisheye", "rectified": "rect_75"},
+            # Reused only when the session's GPU and dtype equal the reference run's; otherwise recomputed.
+            "reference": {
+                "A_clean": {"run": "/content/drive/MyDrive/thesis_smoketests/lcpf_main/20261213T153137Z", "subdir": ""},
+                "B_fisheye": {"run": "/content/drive/MyDrive/thesis_smoketests/lcpf_main/20261213T153137Z", "subdir": ""},
+                "rect_75": {"run": "/content/drive/MyDrive/thesis_smoketests/lcpf_k_sweep/20261213T175252Z", "subdir": "test"},
+            },
+            "max_new_tokens": 8,
+            "n_bootstrap": 10000,
+        },
+    ),
 )
 
 SETUP_CELL = '''\

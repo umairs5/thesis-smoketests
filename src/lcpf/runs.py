@@ -15,6 +15,12 @@ from src.common.io import JsonlStore, load_json
 INSTRUMENT_KEYS = ("model", "min_pixels", "max_pixels", "decoding", "fisheye")
 
 
+def reference_env_matches(ref_dir: Path, gpu: str, dtype: str) -> bool:
+    """True when the finished run in `ref_dir` used this GPU and dtype (so its answers are reproducible here)."""
+    env = load_json(ref_dir / "summary.json")["env"]
+    return (env["gpu"], env["dtype"]) == (gpu, dtype)
+
+
 def load_reference_predictions(
     ref_dir: Path,
     names: list[str],
@@ -23,8 +29,11 @@ def load_reference_predictions(
     instrument: dict[str, Any],
     gpu: str,
     dtype: str,
+    preds_subdir: str = "",
 ) -> dict[str, dict[str, dict[str, Any]]]:
-    """Per-item records of `names` from the finished run in `ref_dir`, after checking it matches."""
+    """Per-item records of `names` from the finished run in `ref_dir`, after checking it matches.
+
+    preds_subdir: where the run keeps preds_<name>.jsonl (notebook 05: "test")."""
     summary = load_json(ref_dir / "summary.json")
     env, metrics = summary["env"], summary["metrics"]
     problems = []
@@ -43,7 +52,7 @@ def load_reference_predictions(
                          + ". Run on the reference's GPU, or set reference_run to None to recompute them.")
     out = {}
     for name in names:
-        records = JsonlStore(ref_dir / f"preds_{name}.jsonl").records
+        records = JsonlStore(ref_dir / preds_subdir / f"preds_{name}.jsonl").records
         missing = [i for i in item_ids if i not in records]
         if missing:
             raise KeyError(f"reference {name} lacks {len(missing)} items, e.g. {missing[:3]}")

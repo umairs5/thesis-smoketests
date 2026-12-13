@@ -214,3 +214,41 @@ def format_stats(items: list[MCItem], records: Mapping[str, Mapping[str, Any]]) 
         "strict_format_rate": float(np.mean([bool(STRICT_ANSWER.match(r)) for r in raws])),
         "mean_answer_chars": float(np.mean([len(r) for r in raws])),
     }
+
+
+def tangent_metrics(
+    items: list[MCItem],
+    runs: Mapping[str, Mapping[str, Mapping[str, Any]]],
+    clean: str,
+    fisheye: str,
+    rectified: str,
+    candidates: list[str],
+    n_resamples: int = 10_000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Notebook 08: accuracy per condition (overall, per task group); every candidate vs fisheye (B) and vs
+    rectified (F), paired; the best candidate; and the Rectification-Drop slice (clean correct, F wrong)."""
+    needed = [clean, fisheye, rectified, *candidates]
+    if not candidates or any(c not in runs for c in needed):
+        raise KeyError(f"runs must contain {needed}")
+    arrays = {c: condition_arrays(items, runs[c]) for c in needed}
+    groups = {g: np.array([task_group(it) == g for it in items]) for g in sorted({task_group(it) for it in items})}
+    subsets = {"all": np.ones(len(items), dtype=bool), **groups}
+    drop = arrays[clean][1] & ~arrays[rectified][1]
+    out: dict[str, Any] = {
+        "n_items": len(items),
+        "n_by_group": {g: int(m.sum()) for g, m in groups.items()},
+        "candidates": list(candidates),
+        "accuracy": {c: {s: accuracy_summary(corr[m], pred[m], n_resamples, seed) for s, m in subsets.items()}
+                     for c, (pred, corr) in arrays.items()},
+        "vs_fisheye": {c: paired_comparison(items, runs, c, fisheye, n_resamples, seed) for c in [rectified, *candidates]},
+        "vs_rectified": {c: paired_comparison(items, runs, c, rectified, n_resamples, seed) for c in [fisheye, *candidates]},
+        "best_candidate": best_by_accuracy(items, runs, list(candidates)),
+    }
+    out["rectification_drop_slice"] = {
+        "definition": f"{clean} correct and {rectified} wrong",
+        "n": int(drop.sum()),
+        "accuracy": {c: (accuracy_summary(arrays[c][1][drop], arrays[c][0][drop], n_resamples, seed) if drop.any() else None)
+                     for c in needed},
+    }
+    return out

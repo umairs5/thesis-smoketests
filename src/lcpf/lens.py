@@ -241,3 +241,31 @@ def _remap(image: np.ndarray, src_xy: np.ndarray) -> np.ndarray:
 def _check_size(image: np.ndarray, width: int, height: int) -> None:
     if image.shape[:2] != (height, width):
         raise ValueError(f"image is {image.shape[1]}x{image.shape[0]}, lens expects {width}x{height}")
+
+
+@dataclass(frozen=True)
+class PinholeLens:
+    """Ideal pinhole r = f·tan θ (zero distortion); used to test tangent-plane sampling."""
+
+    f: float
+    cx: float
+    cy: float
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.cx, self.cy
+
+    def unproject(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        dx, dy = _offsets(xy, self.center)
+        return np.arctan(np.hypot(dx, dy) / self.f), np.arctan2(dy, dx)
+
+    def project(self, theta: np.ndarray, phi: np.ndarray) -> np.ndarray:
+        """NaN for rays at or beyond 90° (they do not reach the image plane)."""
+        theta = np.asarray(theta, dtype=np.float64)
+        r = np.where(theta < np.pi / 2, self.f * np.tan(np.minimum(theta, np.pi / 2 - 1e-9)), np.nan)
+        return _polar_to_xy(r, phi, self.center)
+
+
+def sample_image(image: np.ndarray, src_xy: np.ndarray) -> np.ndarray:
+    """Bilinear sampling of `image` at src_xy (H, W, 2); NaN or out-of-image samples are black."""
+    return _remap(image, src_xy)

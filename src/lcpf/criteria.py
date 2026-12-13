@@ -69,3 +69,31 @@ def decide_lora(metrics: dict[str, Any]) -> tuple[Verdict, str]:
     if d_def > 0 and p_def < MAIN_ALPHA and d_fish > 0 and p_fish < MAIN_ALPHA:
         return "GO", facts
     return "BORDERLINE", facts
+
+
+TANGENT_NEAR_F = 0.02  # best candidate within 2 pp of rectified (F) overall
+TANGENT_EDGE_GAIN = 0.05  # and >= 5 pp above F on the edge slice
+TANGENT_MIN_GAIN = 0.05  # NO-GO below 5 pp over fisheye (B) overall
+
+
+def decide_tangent(metrics: dict[str, Any]) -> tuple[Verdict, str]:
+    """Notebook 08 (rule set by Umair 2026-12-14). Best = most accurate of the candidates (G_grid, G_esa, H_lcpf).
+
+    NO-GO: best gains < 5 pp over B overall. GO: best within 2 pp of F overall AND >= 5 pp above F on the edge
+    slice (θ > 60° if object boxes exist, else the Rectification-Drop slice). Otherwise BORDERLINE.
+    Note: on the Rectification-Drop slice F is 0% by construction, so the edge condition is nearly automatic
+    there; the binding test is "within 2 pp of F overall".
+    """
+    best = metrics["best_candidate"]
+    acc = {c: a["all"]["point"] for c, a in metrics["accuracy"].items()}
+    fisheye, rectified = metrics["fisheye_condition"], metrics["rectified_condition"]
+    edge = metrics["edge_slice"]
+    edge_best, edge_f = edge["accuracy"][best], edge["accuracy"][rectified]
+    gain_b, gap_f = acc[best] - acc[fisheye], acc[best] - acc[rectified]
+    facts = (f"best={best} {acc[best]:.1%}: {gain_b * 100:+.1f} pp vs B, {gap_f * 100:+.1f} pp vs F overall; "
+             f"edge slice ({edge['name']}, n={edge['n']}): {edge_best:.1%} vs F {edge_f:.1%}")
+    if gain_b < TANGENT_MIN_GAIN:
+        return "NO-GO", f"best candidate gains < {TANGENT_MIN_GAIN * 100:.0f} pp over B: {facts}"
+    if gap_f >= -TANGENT_NEAR_F and edge_best - edge_f >= TANGENT_EDGE_GAIN:
+        return "GO", facts
+    return "BORDERLINE", facts
