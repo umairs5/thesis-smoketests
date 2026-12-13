@@ -229,6 +229,10 @@ the test items.
   settings, GPU and dtype all match; `reference_run: None` recomputes them).
 - Verdict: the same rule as notebook 04 (`decide_main`), with the dev-chosen k as the only LCPF condition.
   Also reported: dev accuracy and recovery for every k and view, and LCPF vs the dev-chosen rectification (paired).
+- Result (T4, fp16, run `lcpf_k_sweep/20261213T175252Z`): BORDERLINE. Dev chose k = 1.5 (tied 1.3; k -> 1 got worse)
+  and rect 75°. Test: LCPF k = 1.5 +1.8 pp (p = 0.042), recovery 7.3%; rect 75° +12.9 pp, recovery 54%, beats LCPF by
+  11.2 pp (p = 3e-19). Caveat: the synthetic fisheye is a warped pinhole image with corners at 80°, so a 75° pinhole
+  view nearly inverts it; real > 180° lenses cannot be rectified to one view without losing the periphery.
 
 ### D2 lcpf, notebook 06 (LoRA probe; written per Prompt 6's BORDERLINE branch, run only after Umair decides)
 
