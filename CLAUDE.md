@@ -102,6 +102,22 @@ Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev
   be decided explicitly and recorded in the summary.
 - Datasets live under `/content/drive/MyDrive/thesis_smoketests/data/` (`src.common.paths.DATA_ROOT`).
 
+## D2: Qwen2.5-VL internals (transformers 4.57.6, read 2026-12-13)
+
+Model: `Qwen/Qwen2.5-VL-3B-Instruct` @ `66285546d2b821cf421d4f5eb2576359d3770cd3`. ViT: patch 14, 2x2 merger,
+head_dim 80, window 112 px (4x4 merged tokens), full attention in blocks 7/15/23/31. LLM: head_dim 128,
+rope_theta 1e6, mrope_section [16, 24, 24] (t/h/w), tokens_per_second 2.
+- ViT `rot_pos_emb(grid_thw)`: integer (h, w) per patch, ordered by 2x2 merge block; then a **table lookup**
+  `outer(arange(max_grid), inv_freq)[pos_ids]` (20 freqs for h ‖ 20 for w, duplicated to 80). Float positions
+  cannot go through the table: LCPF computes `outer(pos, inv_freq)` directly (identical for integer pos).
+- `get_window_index` permutes merge units into windows; `forward` applies the same permutation to hidden states
+  and rotary embeddings and undoes it after the merger. Replacing position values keeps window logic intact.
+- LLM `Qwen2_5_VLModel.get_rope_index`: image tokens get (t, h, w) = (0, arange(gh/2), arange(gw/2)) + offset;
+  following text starts at max id + 1. Called from both `forward` and `prepare_inputs_for_generation` (single
+  patch point). It allocates `position_ids` with `input_ids.dtype` (int64), so **float ids are truncated there**;
+  downstream (`torch.cat` with text ids, `rope_deltas`, `Qwen2_5_VLRotaryEmbedding` = fp32 outer product) floats
+  survive. A patched `get_rope_index` must allocate float.
+
 ## Coding rules
 
 - Type hints on every function signature. Small, pure functions. Side effects (IO, GPU,
