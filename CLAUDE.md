@@ -87,6 +87,8 @@ Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev
   are gone (HTTP 410) and no official split ships with the annotations, so the 300 calibration +
   300 test split is a fixed-seed random selection (`split.json`). Annotation boxes are in the
   600x400 (10x downscaled) frame and must be rescaled to the RAW frame.
+  All 300 test images share one camera white balance (R 2.449, B 1.051 vs G), so the fixed ISP clips R above
+  x ≈ 0.408 and B above x ≈ 0.952 on every image (D1 calibration: R bins 27–63 have S = 0; measured 2026-12-13).
   Annotations are saved as one `annotations.json` (thousands of small files on Drive are slow).
   stacks.stanford.edu never answers the default `Python-urllib` User-Agent; all downloads go through
   `src.common.io.download_file` / `USER_AGENT`. The server throttles each connection (~1.5 MiB/s on Colab), so the archive is fetched as
