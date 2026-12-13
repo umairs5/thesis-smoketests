@@ -1,13 +1,15 @@
 import io
 import json
 import tarfile
+import threading
+import time
 
 import numpy as np
 import pytest
 
 from src.compander.pascalraw import (
     PART_NAMES,
-    ConcatenatedHTTPStream,
+    ParallelRangeStream,
     fetch_subset,
     image_number,
     load_annotations,
@@ -51,8 +53,38 @@ def test_select_split_disjoint_deterministic_and_filtered():
         select_split(anns, 30, 30, seed=0)
 
 
-def make_archive_parts(tmp_path, n_images: int, n_parts: int = 3) -> list[str]:
-    """Tiny archive with the real layout (annotations -> jpg -> raw), split like `split`."""
+class FakeRanges:
+    """In-memory server for Range requests: `size_of` and `fetch` like http_size / http_fetch."""
+
+    def __init__(self, parts: dict[str, bytes], fail: dict[tuple[str, int], list[str]] | None = None, jitter: float = 0.0):
+        self.parts = parts
+        self.fail = fail or {}  # (url, start) -> planned failures, consumed in order
+        self.jitter = jitter
+        self.calls: list[tuple[str, int, int]] = []
+        self.lock = threading.Lock()
+        self.rng = np.random.default_rng(0)
+
+    def size_of(self, url: str, timeout: float) -> int:
+        if url not in self.parts:
+            raise ConnectionError(f"unknown {url}")
+        return len(self.parts[url])
+
+    def fetch(self, url: str, start: int, end: int, timeout: float) -> bytes:
+        with self.lock:
+            self.calls.append((url, start, end))
+            plan = self.fail.get((url, start), [])
+            failure = plan.pop(0) if plan else None
+            delay = float(self.rng.uniform(0, self.jitter))
+        time.sleep(delay)  # completions arrive out of order
+        if failure == "timeout":
+            raise TimeoutError("The read operation timed out")
+        if failure == "short":
+            raise ConnectionError("short read")
+        return self.parts[url][start : end + 1]
+
+
+def make_archive_parts(n_images: int, n_parts: int = 3) -> dict[str, bytes]:
+    """Tiny archive with the real layout (annotations -> jpg -> original), split like `split`."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
 
@@ -69,23 +101,22 @@ def make_archive_parts(tmp_path, n_images: int, n_parts: int = 3) -> list[str]:
         add("PASCALRAW/annotations/._2014_000001.xml", b"appledouble")
         for i in ids(n_images):
             add(f"PASCALRAW/jpg/{i}.jpg", b"jpg")
+        add("PASCALRAW/original/.DS_Store", b"mac")
         for i in ids(n_images):
-            add(f"PASCALRAW/raw/{i}.NEF", f"nef-{i}".encode() * 100)
+            add(f"PASCALRAW/original/{i}.NEF", f"nef-{i}".encode() * 100)
     data = buf.getvalue()
     size = len(data) // n_parts + 1
-    urls = []
-    for k in range(n_parts):
-        part = tmp_path / "remote" / PART_NAMES[k]
-        part.parent.mkdir(exist_ok=True)
-        part.write_bytes(data[k * size : (k + 1) * size])
-        urls.append(part.as_uri())
-    return urls
+    return {f"https://example/{PART_NAMES[k]}": data[k * size : (k + 1) * size] for k in range(n_parts)}
+
+
+QUIET = {"sleep": lambda s: None, "log": lambda m: None}
 
 
 def test_fetch_subset_streams_only_selected_files(tmp_path):
-    urls = make_archive_parts(tmp_path, n_images=30)
+    server = FakeRanges(make_archive_parts(n_images=30), jitter=0.002)
+    kw = {"urls": list(server.parts), "fetch": server.fetch, "size_of": server.size_of, "workers": 4, "chunk_bytes": 1000, **QUIET}
     out = tmp_path / "pascalraw"
-    split = fetch_subset(out, n_calibration=4, n_test=3, seed=0, urls=urls)
+    split = fetch_subset(out, n_calibration=4, n_test=3, seed=0, **kw)
     wanted = set(split["calibration"]) | set(split["test"])
     assert len(wanted) == 7
     assert {p.stem for p in (out / "raw").glob("*.nef")} == wanted
@@ -97,85 +128,63 @@ def test_fetch_subset_streams_only_selected_files(tmp_path):
 
     # Resume: delete one file; a rerun restores it and keeps the same split.
     (out / "raw" / f"{some}.nef").unlink()
-    assert fetch_subset(out, n_calibration=4, n_test=3, seed=0, urls=urls) == split
+    assert fetch_subset(out, n_calibration=4, n_test=3, seed=0, **kw) == split
     assert (out / "raw" / f"{some}.nef").exists()
 
-    # Complete: no network needed (bogus URLs are never opened).
-    assert fetch_subset(out, n_calibration=4, n_test=3, seed=0, urls=["file:///nonexistent"]) == split
+    # Complete: no network needed (the server is never asked).
+    server.calls.clear()
+    assert fetch_subset(out, n_calibration=4, n_test=3, seed=0, **{**kw, "urls": ["https://example/none"]}) == split
+    assert server.calls == []
 
     # Changed parameters must not silently reuse the old split.
     with pytest.raises(ValueError):
-        fetch_subset(out, n_calibration=5, n_test=3, seed=0, urls=urls)
+        fetch_subset(out, n_calibration=5, n_test=3, seed=0, **kw)
 
 
 def test_fetch_subset_raises_if_selected_files_missing(tmp_path):
-    urls = make_archive_parts(tmp_path, n_images=10)
-    truncated = urls[:-1]  # last part (with the tail RAW files) never arrives
+    parts = make_archive_parts(n_images=10)
+    truncated = dict(list(parts.items())[:-1])  # last part (with the tail RAW files) never arrives
+    server = FakeRanges(truncated)
     with pytest.raises((RuntimeError, tarfile.ReadError, EOFError)):
-        fetch_subset(tmp_path / "out", n_calibration=5, n_test=5, seed=0, urls=truncated)
+        fetch_subset(tmp_path / "out", 5, 5, 0, urls=list(truncated), fetch=server.fetch, size_of=server.size_of,
+                     workers=2, chunk_bytes=500, **QUIET)
 
 
-class FlakyResponse:
-    def __init__(self, data: bytes, fail_after: int | None, mode: str) -> None:
-        self.data, self.pos, self.fail_after, self.mode = data, 0, fail_after, mode
-
-    def readinto(self, buffer) -> int:
-        if self.fail_after is not None and self.pos >= self.fail_after:
-            if self.mode == "timeout":
-                raise TimeoutError("The read operation timed out")
-            return 0  # server closed the connection early, silently
-        stop = len(self.data) if self.fail_after is None else min(len(self.data), self.fail_after)
-        n = min(len(buffer), stop - self.pos)
-        buffer[:n] = self.data[self.pos : self.pos + n]
-        self.pos += n
-        return n
-
-    def close(self) -> None:
-        pass
-
-
-class FlakyServer:
-    """Each part: 1st connection closes early, 2nd times out, 3rd succeeds."""
-
-    def __init__(self, parts: dict[str, bytes]) -> None:
-        self.parts, self.opens = parts, []
-
-    def __call__(self, url: str, offset: int, timeout: float):
-        attempt = sum(u == url for u, _ in self.opens)
-        self.opens.append((url, offset))
-        plan = {0: (700, "eof"), 1: (900, "timeout")}.get(attempt, (None, ""))
-        return FlakyResponse(self.parts[url][offset:], plan[0], plan[1]), len(self.parts[url])
-
-
-def test_stream_survives_early_close_and_timeouts_without_corruption():
+def test_parallel_stream_is_ordered_and_survives_failures():
     rng = np.random.default_rng(0)
-    parts = {"u1": rng.bytes(5000), "u2": rng.bytes(3000)}
-    server = FlakyServer(parts)
-    stream = ConcatenatedHTTPStream(["u1", "u2"], opener=server, sleep=lambda s: None, log=lambda m: None)
+    parts = {"u1": rng.bytes(5000), "u2": rng.bytes(3003)}
+    fail = {("u1", 1000): ["timeout", "short"], ("u2", 2000): ["timeout"], ("u1", 0): ["short"]}
+    server = FakeRanges(parts, fail=fail, jitter=0.003)
+    stream = ParallelRangeStream(["u1", "u2"], 4, 1000, server.fetch, server.size_of, **QUIET)
+    assert stream.size == 8003 and len(stream.chunks) == 5 + 4
     assert io.BufferedReader(stream, buffer_size=256).read() == parts["u1"] + parts["u2"]
-    assert stream.reconnects == 4
-    assert server.opens == [("u1", 0), ("u1", 700), ("u1", 1600), ("u2", 0), ("u2", 700), ("u2", 1600)]
+    assert stream.reconnects == 4 and stream.total == 8003
+    assert ("u2", 3000, 3002) in server.calls  # last chunk is exactly the remainder
 
 
-def test_stream_gives_up_after_max_retries():
-    def always_timeout(url, offset, timeout):
-        return FlakyResponse(b"x" * 100, 0, "timeout"), 100
-
-    stream = ConcatenatedHTTPStream(["u"], opener=always_timeout, max_retries=3, sleep=lambda s: None, log=lambda m: None)
+def test_parallel_stream_gives_up_after_max_retries():
+    server = FakeRanges({"u": b"x" * 100}, fail={("u", 0): ["timeout"] * 10})
+    stream = ParallelRangeStream(["u"], 2, 50, server.fetch, server.size_of, max_retries=3, **QUIET)
     with pytest.raises(TimeoutError):
         stream.read(10)
+    stream.close()
 
 
-def test_stream_refuses_when_resume_is_impossible():
-    calls = []
+def test_parallel_stream_does_not_retry_protocol_errors():
+    def wrong_range(url, start, end, timeout):
+        raise RuntimeError("server did not honour Range")
 
-    def no_range(url, offset, timeout):
-        calls.append(offset)
-        if offset:
-            raise RuntimeError("server did not honour Range")
-        return FlakyResponse(b"y" * 100, 10, "eof"), 100
-
-    stream = ConcatenatedHTTPStream(["u"], opener=no_range, sleep=lambda s: None, log=lambda m: None)
+    stream = ParallelRangeStream(["u"], 2, 50, wrong_range, lambda u, t: 100, **QUIET)
     with pytest.raises(RuntimeError, match="Range"):
-        io.BufferedReader(stream).read()
-    assert calls == [0, 10]
+        stream.read(10)
+    assert stream.reconnects == 0
+    stream.close()
+
+
+def test_parallel_stream_close_cancels_prefetch():
+    server = FakeRanges({"u": b"z" * 100_000})
+    stream = ParallelRangeStream(["u"], 2, 1000, server.fetch, server.size_of, **QUIET)
+    stream.read(10)
+    stream.close()
+    time.sleep(0.05)
+    assert len(server.calls) < 100  # did not download the whole resource after close

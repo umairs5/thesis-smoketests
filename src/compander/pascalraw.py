@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import http.client
 import io
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 import re
 import tarfile
 import time
@@ -108,101 +110,124 @@ def select_split(
     return {"calibration": sorted(chosen[:n_calibration]), "test": sorted(chosen[n_calibration:])}
 
 
-Opener = Callable[[str, int, float], tuple[Any, int]]  # (url, offset, timeout) -> (response, part size)
+Fetcher = Callable[[str, int, int, float], bytes]  # (url, first byte, last byte, timeout) -> bytes
+SizeOf = Callable[[str, float], int]  # (url, timeout) -> size in bytes
 NETWORK_ERRORS = (OSError, http.client.HTTPException)  # timeouts, resets, IncompleteRead, ...
 
 
-def http_open(url: str, offset: int, timeout: float) -> tuple[Any, int]:
-    """Open `url` from byte `offset`; return (response, total size of the part).
-
-    A resumed request must come back as 206 starting exactly at `offset`, else we stop:
-    silently restarting from byte 0 would corrupt the gzip stream.
-    """
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    if offset:
-        req.add_header("Range", f"bytes={offset}-")
-    resp = urllib.request.urlopen(req, timeout=timeout)
-    if not offset:
-        return resp, int(resp.headers["Content-Length"])
-    m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", resp.headers.get("Content-Range", ""))
-    if resp.status != 206 or m is None or int(m.group(1)) != offset:
-        resp.close()
-        raise RuntimeError(f"server did not honour Range from byte {offset} for {url}; cannot resume")
-    return resp, int(m.group(3))
+def _range_request(url: str, start: int, end: int, timeout: float) -> Any:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"})
+    return urllib.request.urlopen(req, timeout=timeout)
 
 
-class ConcatenatedHTTPStream(io.RawIOBase):
-    """Read several URLs back to back as one byte stream.
+def _check_content_range(resp: Any, start: int, end: int) -> int:
+    """Require a 206 for exactly bytes start..end; return the full resource size."""
+    header = resp.headers.get("Content-Range", "")
+    m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", header)
+    if resp.status != 206 or m is None or (int(m.group(1)), int(m.group(2))) != (start, end):
+        raise RuntimeError(f"server did not honour Range {start}-{end} (status {resp.status}, Content-Range {header!r})")
+    return int(m.group(3))
 
-    Every part must deliver exactly its advertised size. A timeout, reset or early close
-    reconnects with an HTTP Range request at the current byte (up to max_retries times in a
-    row, exponential backoff), so the consumer sees one uninterrupted, uncorrupted stream.
+
+def http_size(url: str, timeout: float) -> int:
+    with _range_request(url, 0, 0, timeout) as resp:
+        return _check_content_range(resp, 0, 0)
+
+
+def http_fetch(url: str, start: int, end: int, timeout: float) -> bytes:
+    """Bytes start..end (inclusive) of `url`; raises unless exactly that range arrives."""
+    with _range_request(url, start, end, timeout) as resp:
+        _check_content_range(resp, start, end)
+        data = resp.read()
+    if len(data) != end - start + 1:
+        raise ConnectionError(f"short read: {len(data)} of {end - start + 1} bytes")
+    return data
+
+
+class ParallelRangeStream(io.RawIOBase):
+    """Several URLs read back to back as one byte stream, fetched as parallel Range chunks.
+
+    stacks.stanford.edu throttles each connection (~1.5 MiB/s on Colab) but not the total,
+    so `workers` chunks are downloaded concurrently, up to 2·workers ahead of the reader,
+    and handed out strictly in order. Every chunk must arrive complete (206, exact range,
+    exact length); failures are retried with exponential backoff, then raised.
     """
 
     def __init__(
         self,
         urls: list[str],
-        opener: Opener = http_open,
-        max_retries: int = 8,
+        workers: int = 16,
+        chunk_bytes: int = 16 * 2**20,
+        fetch: Fetcher = http_fetch,
+        size_of: SizeOf = http_size,
         timeout: float = 120.0,
+        max_retries: int = 8,
         sleep: Callable[[float], None] = time.sleep,
         log: Callable[[str], None] = print,
     ) -> None:
-        self.urls = list(urls)
-        self.opener, self.max_retries, self.timeout, self.sleep, self.log = opener, max_retries, timeout, sleep, log
-        self.part = 0
-        self.offset = 0  # bytes read from the current part
-        self.size: int | None = None  # advertised size of the current part
+        self.fetch, self.timeout, self.max_retries, self.sleep, self.log = fetch, timeout, max_retries, sleep, log
+        self.retries: list[int] = []  # one entry per retry (append is thread-safe)
+        sizes = [self._retrying(lambda u=u: size_of(u, timeout), f"size of {u}") for u in urls]
+        self.chunks = [
+            (u, s, min(s + chunk_bytes, size) - 1) for u, size in zip(urls, sizes) for s in range(0, size, chunk_bytes)
+        ]
+        self.size = sum(sizes)
+        self.workers = workers
+        self.window = 2 * workers
+        self.pool = ThreadPoolExecutor(max_workers=workers)
+        self.pending: deque[Future[bytes]] = deque()
+        self.next_chunk = 0
+        self.buf = memoryview(b"")
         self.total = 0
-        self.reconnects = 0
-        self.resp: Any = None
+        self._fill()
+
+    @property
+    def reconnects(self) -> int:
+        return len(self.retries)
+
+    def _retrying(self, fn: Callable[[], Any], what: str) -> Any:
+        for attempt in range(self.max_retries + 1):
+            try:
+                return fn()
+            except NETWORK_ERRORS as exc:
+                if attempt == self.max_retries:
+                    raise
+                self.retries.append(1)
+                wait = min(2.0 ** (attempt + 1), 60.0)
+                self.log(f"  network: {type(exc).__name__} on {what}; retry in {wait:.0f}s ({attempt + 1}/{self.max_retries})")
+                self.sleep(wait)
+        raise AssertionError("unreachable")
+
+    def _fetch_chunk(self, url: str, start: int, end: int) -> bytes:
+        name = url.rsplit("/", 1)[-1]
+        return self._retrying(lambda: self.fetch(url, start, end, self.timeout), f"{name} bytes {start}-{end}")
+
+    def _fill(self) -> None:
+        while len(self.pending) < self.window and self.next_chunk < len(self.chunks):
+            self.pending.append(self.pool.submit(self._fetch_chunk, *self.chunks[self.next_chunk]))
+            self.next_chunk += 1
 
     def readable(self) -> bool:
         return True
 
-    def _drop(self) -> None:
-        if self.resp is not None:
-            try:
-                self.resp.close()
-            except NETWORK_ERRORS:
-                pass
-        self.resp = None
-
     def readinto(self, buffer) -> int:  # type: ignore[override]
-        failures = 0
-        while self.part < len(self.urls):
-            try:
-                if self.resp is None:
-                    self.resp, size = self.opener(self.urls[self.part], self.offset, self.timeout)
-                    if self.size is None:
-                        self.size = size
-                    elif size != self.size:
-                        raise RuntimeError(f"part {self.part} changed size ({self.size} -> {size})")
-                n = self.resp.readinto(buffer)
-                if n == 0 and self.offset < self.size:  # type: ignore[operator]
-                    raise ConnectionError(f"connection closed early at byte {self.offset} of {self.size}")
-            except NETWORK_ERRORS as exc:
-                self._drop()
-                failures += 1
-                self.reconnects += 1
-                if failures > self.max_retries:
-                    raise
-                wait = min(2.0**failures, 60.0)
-                self.log(
-                    f"  network: {type(exc).__name__} on part {self.part + 1} at byte {self.offset}; "
-                    f"reconnecting in {wait:.0f}s ({failures}/{self.max_retries})"
-                )
-                self.sleep(wait)
-                continue
-            if n:
-                self.offset += n
-                self.total += n
-                if self.offset > self.size:  # type: ignore[operator]
-                    raise RuntimeError(f"part {self.part} delivered more than its {self.size} bytes")
-                return n
-            self._drop()
-            self.part, self.offset, self.size = self.part + 1, 0, None
-        return 0
+        while not self.buf:
+            if not self.pending:
+                return 0
+            self.buf = memoryview(self.pending.popleft().result())
+            self._fill()
+        n = min(len(buffer), len(self.buf))
+        buffer[:n] = self.buf[:n]
+        self.buf = self.buf[n:]
+        self.total += n
+        return n
+
+    def close(self) -> None:
+        if not self.closed:
+            for fut in self.pending:
+                fut.cancel()
+            self.pool.shutdown(wait=False, cancel_futures=True)
+        super().close()
 
 
 def _members(stream: io.BufferedReader) -> Iterator[tuple[tarfile.TarFile, tarfile.TarInfo]]:
@@ -218,7 +243,10 @@ def fetch_subset(
     seed: int = 0,
     max_number: int | None = None,
     urls: list[str] | None = None,
-    opener: Opener = http_open,
+    workers: int = 16,
+    chunk_bytes: int = 16 * 2**20,
+    fetch: Fetcher = http_fetch,
+    size_of: SizeOf = http_size,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = print,
     log_every_bytes: int = 2**28,
@@ -228,25 +256,46 @@ def fetch_subset(
     Layout: out_dir/annotations.json ({image_id: VOC XML}), out_dir/split.json,
     out_dir/raw/<id>.nef. Annotations go into one file because creating thousands of
     small files on Google Drive is slow enough to stall the HTTP stream.
+    Downloads run as `workers` parallel Range requests (see ParallelRangeStream).
     Resumable: existing files are kept; the stream stops when nothing is missing.
     Raises if the archive ends before every selected RAW file was found.
     """
     urls = urls or [SDR_BASE_URL + p for p in PART_NAMES]
-    raw_dir, split_path, ann_path = out_dir / "raw", out_dir / "split.json", out_dir / ANNOTATIONS_FILE
+    raw_dir, split_path = out_dir / "raw", out_dir / "split.json"
     params = {"n_calibration": n_calibration, "n_test": n_test, "seed": seed, "max_number": max_number}
     split = _load_split(split_path, params)
     if split is not None and not _missing(split, raw_dir):
         return split
     raw_dir.mkdir(parents=True, exist_ok=True)
 
-    stream = ConcatenatedHTTPStream(urls, opener=opener, sleep=sleep, log=log)
+    stream = ParallelRangeStream(urls, workers, chunk_bytes, fetch, size_of, sleep=sleep, log=log)
     reader = io.BufferedReader(stream, buffer_size=8 * 2**20)
+    try:
+        return _extract(reader, stream, out_dir, params, split, n_calibration, n_test, seed, max_number, log, log_every_bytes)
+    finally:
+        reader.close()  # cancels chunks still being prefetched
+
+
+def _extract(
+    reader: io.BufferedReader,
+    stream: ParallelRangeStream,
+    out_dir: Path,
+    params: dict,
+    split: dict[str, list[str]] | None,
+    n_calibration: int,
+    n_test: int,
+    seed: int,
+    max_number: int | None,
+    log: Callable[[str], None],
+    log_every_bytes: int,
+) -> dict[str, list[str]]:
+    raw_dir, split_path, ann_path = out_dir / "raw", out_dir / "split.json", out_dir / ANNOTATIONS_FILE
     missing: set[str] | None = None if split is None else _missing(split, raw_dir)
     xml_texts: dict[str, str] = {}
     seen_dirs: set[str] = set()
     start, next_log = time.time(), log_every_bytes
     state = "reading annotations first" if missing is None else f"resuming, {len(missing)} RAW files missing"
-    log(f"streaming PASCAL RAW archive ({state})")
+    log(f"streaming PASCAL RAW archive ({state}; {len(stream.chunks)} chunks, {stream.workers} parallel connections)")
     for tar, member in _members(reader):
         if stream.total >= next_log:
             rate = stream.total / max(time.time() - start, 1e-9) / 2**20

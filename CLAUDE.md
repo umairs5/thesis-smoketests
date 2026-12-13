@@ -87,7 +87,8 @@ Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev
   600x400 (10x downscaled) frame and must be rescaled to the RAW frame.
   Annotations are saved as one `annotations.json` (thousands of small files on Drive are slow).
   stacks.stanford.edu never answers the default `Python-urllib` User-Agent; all downloads go through
-  `src.common.io.download_file` / `USER_AGENT`. Mid-file HTTP Range resumes are verified (206 + offset).
+  `src.common.io.download_file` / `USER_AGENT`. The server throttles each connection (~1.5 MiB/s on Colab), so the archive is fetched as
+  16 parallel 16 MiB Range chunks, each verified (206, exact range, exact length) and retried.
 - **CV-Bench**: HF `nyu-visionx/CV-Bench`, config `2D`, pinned revision in `src/lcpf/data.py`
   (650 Relation + 788 Count; we sample 300 + 300 with a fixed seed).
 - **What'sUp**: official Drive IDs from the authors' loader (github.com/amitakamath/whatsup_vlms).
