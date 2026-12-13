@@ -80,7 +80,8 @@ Local dev: `python -m venv .venv`, activate it, `pip install -r requirements-dev
 
 - **PASCAL RAW** (official: Stanford Digital Repository, purl.stanford.edu/hq050zr7488, CC BY-NC-SA 3.0).
   The only full-res distribution is a ~148 GB .tar.gz split into 14 parts; there are no per-file links.
-  Archive order is annotations/ -> jpg/ -> RAW, so `scripts/download_pascalraw.py` streams it once and
+  Archive order: annotations/ -> jpg/ (600x400) -> original/jpg/ (full-res, ~42 GiB) -> RAW; reaching
+  image 1500's NEF means streaming ~75 GiB (~1 h at ~21 MiB/s). `scripts/download_pascalraw.py` streams it once and
   keeps all annotations plus only the selected NEFs. The README's code repos (bitbucket.org/pascalraw/*)
   are gone (HTTP 410) and no official split ships with the annotations, so the 300 calibration +
   300 test split is a fixed-seed random selection (`split.json`). Annotation boxes are in the

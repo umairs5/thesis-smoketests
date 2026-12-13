@@ -102,8 +102,11 @@ def make_archive_parts(n_images: int, n_parts: int = 3) -> dict[str, bytes]:
         for i in ids(n_images):
             add(f"PASCALRAW/jpg/{i}.jpg", b"jpg")
         add("PASCALRAW/original/.DS_Store", b"mac")
+        for i in ids(n_images):  # real archive: full-res JPGs come before the RAW files
+            add(f"PASCALRAW/original/jpg/{i}.jpg", b"full-res jpg")
+            add(f"PASCALRAW/original/jpg/._{i}.jpg", b"appledouble")
         for i in ids(n_images):
-            add(f"PASCALRAW/original/{i}.NEF", f"nef-{i}".encode() * 100)
+            add(f"PASCALRAW/original/nef/{i}.NEF", f"nef-{i}".encode() * 100)
     data = buf.getvalue()
     size = len(data) // n_parts + 1
     return {f"https://example/{PART_NAMES[k]}": data[k * size : (k + 1) * size] for k in range(n_parts)}
@@ -116,7 +119,10 @@ def test_fetch_subset_streams_only_selected_files(tmp_path):
     server = FakeRanges(make_archive_parts(n_images=30), jitter=0.002)
     kw = {"urls": list(server.parts), "fetch": server.fetch, "size_of": server.size_of, "workers": 4, "chunk_bytes": 1000, **QUIET}
     out = tmp_path / "pascalraw"
-    split = fetch_subset(out, n_calibration=4, n_test=3, seed=0, **kw)
+    logs: list[str] = []
+    split = fetch_subset(out, n_calibration=4, n_test=3, seed=0, **{**kw, "log": logs.append})
+    sections = [m.split("'")[1] for m in logs if "archive section" in m]
+    assert sections == ["annotations/", "jpg/", "original/", "original/jpg/", "original/nef/"]
     wanted = set(split["calibration"]) | set(split["test"])
     assert len(wanted) == 7
     assert {p.stem for p in (out / "raw").glob("*.nef")} == wanted

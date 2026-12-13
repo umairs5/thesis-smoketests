@@ -2,9 +2,10 @@
 
 Official source: Stanford Digital Repository, https://purl.stanford.edu/hq050zr7488
 (CC BY-NC-SA 3.0). The only full-resolution distribution is one ~148 GB .tar.gz split
-into 14 parts (PASCALRAW.tar.gzaa ... gzan). The archive is ordered annotations/ ->
-jpg/ -> RAW files, so a subset can be streamed: read all annotations, pick the split,
-extract only the selected NEFs, and stop as soon as all of them are on disk.
+into 14 parts (PASCALRAW.tar.gzaa ... gzan). Archive order (observed 2026-12-13):
+annotations/ (0.01 GiB) -> jpg/ (600x400) -> original/jpg/ (full-res JPGs, ~10.5 MB each,
+~42 GiB) -> the RAW files. A subset can be streamed: read all annotations, pick the
+split, extract only the selected NEFs, and stop as soon as all of them are on disk.
 
 Facts checked against the archive (2026-12-13):
 - annotations are VOC XML with boxes in the 600x400 (10x downscaled) frame;
@@ -305,9 +306,10 @@ def _extract(
         path = PurePosixPath(member.name)
         if not member.isfile() or path.name.startswith("._"):
             continue
-        if len(path.parts) > 2 and path.parts[1] not in seen_dirs:  # e.g. PASCALRAW/jpg/...
-            seen_dirs.add(path.parts[1])
-            log(f"  archive section '{path.parts[1]}/' starts at {stream.total / 2**30:.2f} GiB (first file {path.name})")
+        section = str(PurePosixPath(*path.parts[1:-1]))  # e.g. "jpg", "original/jpg"
+        if section != "." and ".git" not in path.parts and section not in seen_dirs:
+            seen_dirs.add(section)
+            log(f"  archive section '{section}/' starts at {stream.total / 2**30:.2f} GiB (first file {path.name})")
         if "annotations" in path.parts:  # the folder also holds .DS_Store and a .git/ directory
             if split is None and path.parent.name == "annotations" and path.suffix == ".xml":
                 xml_texts[path.stem] = _read_member(tar, member).decode("utf-8")
