@@ -9,7 +9,8 @@ Changes neither the run's summary nor its verdict.
 
 Run in Colab after notebook 01 (Drive mounted, requirements installed):
   python scripts/attribute_compander.py --run-dir <RUN_DIR> --pascalraw-dir <PASCALRAW_DIR>
-Per-image results are cached in <RUN_DIR>/attribution/ (resumable); the summary goes to
+Per-image results are cached per condition in <RUN_DIR>/attribution/ (resumable; non-finite entries
+and conditions matching --recompute-prefix are recomputed); the summary goes to
 <RUN_DIR>/attribution.json and is printed as one JSON line.
 """
 
@@ -29,7 +30,7 @@ from torch import Tensor
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.common.io import cached_json, load_json, load_npz, save_json  # noqa: E402
+from src.common.io import load_json, load_npz, save_json  # noqa: E402
 from src.compander.channels import CHANNELS, expand_to_channels  # noqa: E402
 from src.compander.curves import Curve, proposed_curve  # noqa: E402
 from src.compander.diagnostics import (  # noqa: E402
@@ -88,7 +89,9 @@ def image_attribution(
     n_bins: int,
     encoder: Encoder,
     device: torch.device,
+    only: set[str] | None = None,
 ) -> dict:
+    """[mse, cos] per condition; `only` restricts evaluation to those condition names."""
     levels = record.levels
     reconstruct: dict[str, Callable[[Tensor], Tensor]] = {}
     for b in bits:
@@ -108,7 +111,24 @@ def image_attribution(
                 ])
 
             reconstruct[name] = dithered
+    if only is not None:
+        reconstruct = {n: f for n, f in reconstruct.items() if n in only}
     return eval_reconstructions(record, reconstruct, encoder, device)
+
+
+def condition_names(regions: list[tuple[int, int]], bits: list[int]) -> list[str]:
+    return [
+        *(f"region{j}:{label}@B{b}" for b in bits for label in ATTRIBUTION_CURVES for j in range(len(regions))),
+        *(f"dither:{label}@B{b}" for b in bits for label in DITHER_CURVES),
+    ]
+
+
+def stale_conditions(cached: dict[str, list[float]], names: list[str], recompute_prefix: str | None) -> list[str]:
+    """Conditions missing from the cache, cached as non-finite, or forced by prefix."""
+    return [
+        n for n in names
+        if n not in cached or not np.all(np.isfinite(cached[n])) or (recompute_prefix and n.startswith(recompute_prefix))
+    ]
 
 
 def run(
@@ -119,18 +139,23 @@ def run(
     bits: list[int],
     k_main: int,
     n_resamples: int = 10_000,
+    recompute_prefix: str | None = None,
 ) -> dict:
     curves, s, p, share_green, n_bins = load_calibration(run_dir, k_main, bits)
     regions = octave_regions(n_bins)
     test_ids = load_json(run_dir / "split.json")["test"]
+    names = condition_names(regions, bits)
     per_image = {}
     for n, image_id in enumerate(test_ids):
-        per_image[image_id] = cached_json(
-            run_dir / "attribution" / f"{image_id}.json",
-            lambda image_id=image_id: image_attribution(
-                load_record(image_id), curves, regions, bits, share_green, n_bins, encoder, device
-            ),
-        )
+        path = run_dir / "attribution" / f"{image_id}.json"
+        cached = load_json(path) if path.exists() else {}
+        todo = stale_conditions(cached, names, recompute_prefix)
+        if todo:
+            cached.update(image_attribution(
+                load_record(image_id), curves, regions, bits, share_green, n_bins, encoder, device, set(todo)
+            ))
+            save_json(path, cached)
+        per_image[image_id] = cached
         if (n + 1) % 25 == 0:
             print(f"  {n + 1}/{len(test_ids)}", flush=True)
     test_results = {i: load_json(run_dir / "test" / f"{i}.json") for i in test_ids}
@@ -149,6 +174,7 @@ def main() -> None:
     parser.add_argument("--bits", type=int, nargs="+", default=[4, 6])
     parser.add_argument("--k-main", type=int, default=8)
     parser.add_argument("--token", default="patch")
+    parser.add_argument("--recompute-prefix", default=None, help='e.g. "dither:" to redo every dither condition')
     args = parser.parse_args()
     if not (args.run_dir / "summary.json").exists():
         raise FileNotFoundError(f"{args.run_dir} has no summary.json; finish notebook 01 first")
@@ -163,7 +189,7 @@ def main() -> None:
     encoder = dinov2_encoder(load_dinov2(device), args.token)
     summary = run(
         args.run_dir, lambda i: record_from_nef(args.pascalraw_dir / "raw" / f"{i}.nef"),
-        encoder, device, args.bits, args.k_main,
+        encoder, device, args.bits, args.k_main, recompute_prefix=args.recompute_prefix,
     )
     print(json.dumps(summary, separators=(",", ":")))
 

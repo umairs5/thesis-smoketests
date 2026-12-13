@@ -136,23 +136,26 @@ def curve_torch(x: Tensor, knots_y: Tensor) -> Tensor:
 
 
 def curve_inverse_torch(v: Tensor, knots_y: Tensor) -> Tensor:
-    """g⁻¹(v) (same as Curve.inverse), elementwise on a tensor."""
+    """g⁻¹(v) (same as Curve.inverse), elementwise on a tensor. Use float64: floored bins are
+    ~1e-10 wide in g, which float32 collapses to zero width. A zero-width segment maps to its left knot."""
     n = knots_y.numel() - 1
     k = (torch.searchsorted(knots_y, v.contiguous(), right=True) - 1).clamp(0, n - 1)
-    return (k + (v - knots_y[k]) / (knots_y[k + 1] - knots_y[k])) / n
+    width = knots_y[k + 1] - knots_y[k]
+    frac = torch.where(width > 0, (v - knots_y[k]) / torch.where(width > 0, width, 1.0), 0.0)
+    return (k + frac) / n
 
 
 def subtractive_dither(x: Tensor, curve: Curve, bits: int, generator: torch.Generator) -> Tensor:
-    """Subtractively dithered B-bit companded quantization of x in [0, 1].
+    """Subtractively dithered B-bit companded quantization of x in [0, 1] (computed in float64).
 
     q = round(L·g(x) + u) is still a B-bit code; the decoder subtracts the same u. The error in the
     g domain is uniform on ±1/(2L) and independent of the signal and across pixels.
     """
-    knots_y = torch.as_tensor(curve.y, dtype=x.dtype, device=x.device)
+    knots_y = torch.as_tensor(curve.y, dtype=torch.float64, device=x.device)
     level = n_levels(bits)
-    u = torch.rand(x.shape, generator=generator, device=x.device, dtype=x.dtype) - 0.5
-    q = torch.round(level * curve_torch(x, knots_y) + u)
-    return curve_inverse_torch(((q - u) / level).clamp(0.0, 1.0), knots_y)
+    u = (torch.rand(x.shape, generator=generator, device=x.device, dtype=x.dtype) - 0.5).double()
+    q = torch.round(level * curve_torch(x.double(), knots_y) + u)
+    return curve_inverse_torch(((q - u) / level).clamp(0.0, 1.0), knots_y).to(x.dtype)
 
 
 def summarize_attribution(

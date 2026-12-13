@@ -106,6 +106,9 @@ def eval_reconstructions(
             chunk = names[start : start + batch_size]
             images = torch.stack([isp_dinov2(reconstruct[n](codes), wb) for n in chunk])
             mse, cos = feature_errors(reference, encoder(images))
+            bad = [n for n, m, c in zip(chunk, mse, cos) if not (np.isfinite(m) and np.isfinite(c))]
+            if bad:
+                raise FloatingPointError(f"{record.image_id}: non-finite feature error for {bad}")
             out.update({n: [float(m), float(c)] for n, m, c in zip(chunk, mse, cos)})
     return out
 

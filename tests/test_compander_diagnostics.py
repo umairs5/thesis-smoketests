@@ -166,6 +166,17 @@ def test_subtractive_dither_error_is_uniform_and_independent():
     assert torch.equal(err, again)
 
 
+def test_subtractive_dither_survives_floored_bins_in_float32():
+    """Regression: ~1e-10-wide floored segments collapsed to zero width in float32 -> NaN."""
+    s = np.concatenate([np.ones(27), np.zeros(37)])
+    curve = proposed_curve(s, np.ones(64))
+    x = torch.linspace(0, 1, 100_001, dtype=torch.float32)
+    out = subtractive_dither(x, curve, 6, torch.Generator().manual_seed(0))
+    assert out.dtype == torch.float32 and torch.isfinite(out).all()
+    low = x < 27 / 64 - 0.02
+    assert (out[low] - x[low]).abs().max().item() <= (27 / 64) / 63 / 2 * 1.01  # half a step in the live bins
+
+
 def test_summarize_attribution():
     regions = [(0, 1), (1, 2)]
     per_image = {i: {"region0:proposed@B4": [1.0, 0], "region1:proposed@B4": [2.0, 0],
@@ -200,3 +211,27 @@ def test_attribute_script_runs_on_notebook01_dry_run(dry_run):
     before = {q.name: q.read_text() for q in (run_dir / "attribution").glob("*.json")}
     ac.run(run_dir, load, encoder, torch.device("cpu"), [4, 6], 2, n_resamples=50)  # resumes from cache
     assert {q.name: q.read_text() for q in (run_dir / "attribution").glob("*.json")} == before
+
+    # A NaN entry (and anything matching the prefix) is recomputed; the rest is kept.
+    path = sorted((run_dir / "attribution").glob("*.json"))[0]
+    data = json.loads(path.read_text())
+    good = data["dither:proposed@B4"]
+    data["dither:proposed@B4"] = [float("nan"), float("nan")]
+    data["region0:log@B4"] = [123.0, 0.0]
+    path.write_text(json.dumps(data))
+    ac.run(run_dir, load, encoder, torch.device("cpu"), [4, 6], 2, n_resamples=50, recompute_prefix="dither:")
+    data = json.loads(path.read_text())
+    assert data["dither:proposed@B4"] == pytest.approx(good) and data["region0:log@B4"] == [123.0, 0.0]
+    assert ac.stale_conditions({"a": [1.0, 0.0], "dither:x": [1.0, 0.0]}, ["a", "b", "dither:x"], "dither:") == ["b", "dither:x"]
+
+
+def test_eval_reconstructions_raises_on_non_finite():
+    from src.compander.pipeline import eval_reconstructions
+    from src.compander.records import record_from_srgb
+    from tests.test_notebook01_dry_run import FakeDino
+
+    rec = record_from_srgb("x", np.random.default_rng(0).integers(0, 256, (48, 64, 3), dtype=np.uint8), 0)
+    enc = FakeDino().eval().forward_features
+    with pytest.raises(FloatingPointError, match="bad"):
+        eval_reconstructions(rec, {"ok": lambda c: c.float() / 4095, "bad": lambda c: c.float() * float("nan")},
+                             lambda im: enc(im)["x_norm_patchtokens"], torch.device("cpu"))
