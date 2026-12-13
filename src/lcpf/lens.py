@@ -61,6 +61,14 @@ class EquidistantFisheye:
     def center(self) -> tuple[float, float]:
         return (self.width - 1) / 2, (self.height - 1) / 2
 
+    def distortion_ratio(self, theta: np.ndarray) -> np.ndarray:
+        """f·θ / r(θ): exactly 1 for an equidistant lens."""
+        return np.ones_like(np.asarray(theta, dtype=np.float64))
+
+    def focal_dtheta_dr(self, theta: np.ndarray) -> np.ndarray:
+        """f · dθ/dr: exactly 1 for an equidistant lens."""
+        return np.ones_like(np.asarray(theta, dtype=np.float64))
+
     def unproject(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Fisheye pixel coordinates (…, 2) -> (θ, φ)."""
         dx, dy = _offsets(xy, self.center)
@@ -134,6 +142,20 @@ class KannalaBrandt:
     cx: float
     cy: float
     k: tuple[float, float, float, float]
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.cx, self.cy
+
+    def distortion_ratio(self, theta: np.ndarray) -> np.ndarray:
+        """f·θ / r(θ) = θ / θ_d(θ) (→ 1 on the axis); isotropic approximation when fx ≠ fy."""
+        theta = np.asarray(theta, dtype=np.float64)
+        td = self.distort(theta)
+        return np.where(theta > 1e-12, theta / np.where(theta > 1e-12, td, 1.0), 1.0)
+
+    def focal_dtheta_dr(self, theta: np.ndarray) -> np.ndarray:
+        """f · dθ/dr = 1 / θ_d′(θ)."""
+        return 1.0 / self._distort_derivative(np.asarray(theta, dtype=np.float64))
 
     def distort(self, theta: np.ndarray) -> np.ndarray:
         k1, k2, k3, k4 = self.k

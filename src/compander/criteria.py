@@ -29,3 +29,7 @@ def decide(metrics: dict[str, Any]) -> tuple[Verdict, str]:
     if go_a and go_b:
         return "GO", facts
     return "BORDERLINE", facts
+
+
+def decide_detection(metrics: dict[str, Any]) -> tuple[Verdict, str]:
+    raise NotImplementedError("D1 detection criteria are not implemented yet (Prompt 3).")

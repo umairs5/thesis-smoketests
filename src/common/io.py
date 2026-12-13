@@ -73,3 +73,43 @@ def download_file(url: str, target: Path, timeout: float = 120.0) -> None:
     with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as f:
         shutil.copyfileobj(resp, f, length=8 * 2**20)
     os.replace(tmp, target)
+
+
+class JsonlStore:
+    """Append-only per-item records keyed by `key_field`; resumable across Colab sessions.
+
+    A last line cut off by a crash mid-write is dropped (and reported) on load; any other
+    malformed line raises.
+    """
+
+    def __init__(self, path: Path, key_field: str = "item_id") -> None:
+        self.path, self.key_field = path, key_field
+        self.records: dict[str, dict[str, Any]] = {}
+        if path.exists():
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for n, line in enumerate(lines):
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    if n == len(lines) - 1:
+                        print(f"{path.name}: dropping truncated last line from an interrupted write")
+                        path.write_text("".join(kept + "\n" for kept in lines[:-1]), encoding="utf-8")
+                        break
+                    raise
+                self.records[rec[key_field]] = rec
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.records
+
+    def __len__(self) -> int:
+        return len(self.records)
+
+    def add(self, record: dict[str, Any]) -> None:
+        key = record[self.key_field]
+        if key in self.records:
+            raise KeyError(f"duplicate record {key!r} in {self.path}")
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, sort_keys=True) + "\n")
+            f.flush()
+        self.records[key] = record

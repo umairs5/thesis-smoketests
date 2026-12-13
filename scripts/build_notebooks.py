@@ -26,7 +26,7 @@ REPO_NAME = "thesis-smoketests"
 class NotebookSpec:
     filename: str
     exp: str
-    package: str  # src.<package>.criteria provides decide()
+    criteria: str  # "module:function" returning (verdict, reason) from METRICS
     title: str
     stages: tuple[str, ...]  # placeholder stage names, used only when no cells file exists
     exp_config: dict[str, Any] = field(default_factory=dict)
@@ -40,7 +40,7 @@ SPECS = (
     NotebookSpec(
         "01_compander_feature_mse.ipynb",
         "compander_feature_mse",
-        "compander",
+        "src.compander.criteria:decide",
         "D1 compander: frozen DINOv2 feature MSE under low-bit RAW companding",
         (),
         {
@@ -62,21 +62,31 @@ SPECS = (
     NotebookSpec(
         "02_compander_detection.ipynb",
         "compander_detection",
-        "compander",
+        "src.compander.criteria:decide_detection",
         "D1 compander: downstream detection with a frozen DINOv2",
         ("Load RAW data and annotations", "Apply companders", "Detection evaluation + paired statistics"),
     ),
     NotebookSpec(
         "03_lcpf_instrument_check.ipynb",
         "lcpf_instrument_check",
-        "lcpf",
-        "D2 LCPF: instrument check for frozen Qwen2.5-VL-3B on fisheye images",
-        ("Load model and benchmark", "Verify the instrument (baseline reproduces, identity field is a no-op)"),
+        "src.lcpf.criteria:decide_instrument",
+        "D2 LCPF: instrument check, are the position hooks live in frozen Qwen2.5-VL-3B?",
+        (),
+        {
+            "model": "Qwen/Qwen2.5-VL-3B-Instruct",
+            "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3",
+            "min_pixels": 256 * 28 * 28,
+            "max_pixels": 1280 * 28 * 28,
+            "n_items": 200,  # What'sUp left/right, clean images, balanced left vs right
+            "identity_images": 3,
+            "max_new_tokens": 8,
+            "n_bootstrap": 10000,
+        },
     ),
     NotebookSpec(
         "04_lcpf_main.ipynb",
         "lcpf_main",
-        "lcpf",
+        "src.lcpf.criteria:decide_main",
         "D2 LCPF: main comparison",
         ("Load model and benchmark", "Run baseline and LCPF", "Paired statistics"),
     ),
@@ -151,7 +161,7 @@ raise NotImplementedError("Stage {i} ({name}) is not implemented yet.")
 
 FINAL_CELL = '''\
 # Final cell: ONE compact JSON summary (all metrics + Go/No-Go verdict).
-from src.{package}.criteria import decide
+from {criteria_module} import {criteria_fn} as decide
 from src.common.summary import build_summary, finalize_run
 
 VERDICT, REASON = decide(METRICS)
@@ -209,7 +219,7 @@ def build_notebook(spec: NotebookSpec) -> dict:
         _markdown(f"# {spec.title}\n\nOutputs: `/content/drive/MyDrive/thesis_smoketests/{spec.exp}/<timestamp>/`"),
         _code(setup_cell(spec)),
         *(_code(c) for c in stage_cells(spec)),
-        _code(FINAL_CELL.format(package=spec.package)),
+        _code(FINAL_CELL.format(criteria_module=spec.criteria.split(":")[0], criteria_fn=spec.criteria.split(":")[1])),
     ]
     return {
         "cells": cells,

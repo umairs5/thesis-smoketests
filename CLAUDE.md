@@ -66,7 +66,8 @@ src/compander/  D1: curves (operator + baselines), quantize (encode/decode/D(g))
                 evaluate (curve sets, code LUTs, metrics), pipeline (per-image steps), plots,
                 criteria.py (Go/No-Go decision)
 src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform), data (benchmarks,
-                prompt, letter parser, image cache), criteria.py (Go/No-Go decision)
+                prompt, letter parser, image cache), positions (the LCPF operator), qwen_hooks (RoPE
+                hooks), qwen (load/generate), instrument (metrics), criteria.py (Go/No-Go decisions)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
 scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py
 scripts/notebook_cells/  stage cells per notebook (percent format), compiled into notebooks/*.ipynb
@@ -117,6 +118,10 @@ rope_theta 1e6, mrope_section [16, 24, 24] (t/h/w), tokens_per_second 2.
   patch point). It allocates `position_ids` with `input_ids.dtype` (int64), so **float ids are truncated there**;
   downstream (`torch.cat` with text ids, `rope_deltas`, `Qwen2_5_VLRotaryEmbedding` = fp32 outer product) floats
   survive. A patched `get_rope_index` must allocate float.
+- Operator conventions (`src/lcpf/positions.py`, approved 2026-12-13): the scale s uses J̃ = ∂q/∂g with g the
+  default grid coordinates (so k = ∞ gives s = 1 and the default grid bit-exactly); merged-token LLM ids are
+  (mean of the 4 patch positions − 0.5) / 2; text ids and rope_deltas stay stock (only intra-image geometry
+  changes). Hooks: `src/lcpf/qwen_hooks.py` (`position_hooks`, `mode_fields`).
 
 ## Coding rules
 
@@ -165,6 +170,19 @@ Implemented in `src/compander/criteria.py`. Point estimates decide; 95% bootstra
 
 _TBD_
 
-### D2 lcpf
+### D2 lcpf, notebook 03 (instrument check)
+
+Implemented in `src/lcpf/criteria.py:decide_instrument`. 200 What'sUp left/right items (clean images,
+balanced left vs right, fixed seed), frozen Qwen2.5-VL-3B-Instruct, greedy, max_new_tokens = 8,
+min_pixels = 256·28², max_pixels = 1280·28².
+- Pre-check (hard stop): `default` hooks must reproduce the stock prefill logits on 3 images (difference no
+  larger than a stock rerun).
+- **GO** (hook is live): mirror_w on the ViT (w → gw−1−w) changes ≥ 30% of answers vs default (an
+  unparsable answer on one side counts as a change). Reference: arXiv 2611.14060 reports 47.0% for 3B.
+  **NO-GO**: STOP, the hook is not live; do not run notebook 04.
+- Reported: accuracy per condition (bootstrap CI, unparsable count), LLM-only mirror change rate,
+  left/right side-flip rate, McNemar vs default.
+
+### D2 lcpf, notebook 04 (main test)
 
 _TBD_
