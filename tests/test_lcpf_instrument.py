@@ -65,3 +65,56 @@ def test_jsonl_store_resume_and_truncated_tail(tmp_path):
     path.write_text('{"item_id": "a"}\nnot json\n{"item_id": "b"}\n', encoding="utf-8")
     with pytest.raises(Exception):
         JsonlStore(path)  # corruption in the middle is not silently skipped
+
+
+def mixed_items() -> list[MCItem]:
+    out = []
+    for k in range(20):
+        bench, task = ("cvbench", "Relation") if k < 10 else ("whatsup", "controlled_a")
+        out.append(MCItem(f"m{k}", bench, task, "q", ("left", "right"), k % 2, f"x{k}", {"side": "left"}))
+    return out
+
+
+def test_main_metrics_and_decision():
+    from src.lcpf.criteria import decide_main
+    from src.lcpf.instrument import main_metrics, task_group
+
+    its = mixed_items()
+    truth = [it.answer_index for it in its]
+    wrong = [1 - t for t in truth]
+    # clean all correct; fisheye breaks items 0..7; LCPF fixes 0..5 and breaks item 19
+    fish = wrong[:8] + truth[8:]
+    lcpf_good = truth[:6] + wrong[6:8] + truth[8:19] + [wrong[19]]
+    runs = runs_from({"A": truth, "B": fish, "C": lcpf_good, "D": fish}, its)
+    m = main_metrics(its, runs, "A", "B", ["C", "D"], n_resamples=200)
+    assert task_group(its[0]) == "cvbench_relation" and m["n_by_group"] == {"cvbench_relation": 10, "whatsup": 10}
+    assert m["fisheye_gap"]["all"]["point"] == pytest.approx(0.4)
+    assert m["best_lcpf"] == "C" and m["lcpf_conditions"] == ["C", "D"]
+    assert m["recovery"]["all"] == pytest.approx((0.85 - 0.6) / 0.4)
+    assert m["recovery"]["whatsup"] is None  # no gap in that group
+    assert m["damage_split"] == {"n_damaged_by_fisheye": 8, "best_lcpf_fixes": 0.75, "n_intact": 12,
+                                 "best_lcpf_breaks": pytest.approx(1 / 12)}
+    assert m["vs_fisheye"]["C"]["n_cond_only_correct"] == 6 and m["vs_fisheye"]["C"]["n_fisheye_only_correct"] == 1
+    verdict, reason = decide_main(m)
+    assert verdict == "BORDERLINE" and "LoRA" in reason  # recovery 62.5%, but p = 0.125 with 7 discordant pairs
+
+    m["vs_fisheye"]["C"]["mcnemar_p"] = 0.01
+    assert decide_main(m)[0] == "STRONG-GO"
+    m["recovery"]["all"] = 0.3
+    assert decide_main(m)[0] == "GO"
+    m["fisheye_gap"]["all"]["point"] = 0.04
+    assert decide_main(m)[0] == "NO-GO"
+    m["fisheye_gap"]["all"]["point"] = 0.4
+    for c in ("C", "D"):
+        m["vs_fisheye"][c]["accuracy_diff"]["point"] = 0.005
+    verdict, reason = decide_main(m)
+    assert verdict == "NO-GO" and "within" in reason
+
+
+def test_main_metrics_requires_conditions():
+    from src.lcpf.instrument import main_metrics
+
+    its = mixed_items()
+    runs = runs_from({"A": [0] * 20, "B": [0] * 20}, its)
+    with pytest.raises(KeyError):
+        main_metrics(its, runs, "A", "B", ["C"], n_resamples=50)

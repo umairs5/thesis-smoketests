@@ -1,0 +1,85 @@
+"""Notebook 04 conditions: which pixels the model sees and which position field it uses.
+
+pixels: "clean" (the pinhole source), "fisheye" (equidistant warp, θ_max at the source corner)
+or "rectified" (the fisheye re-projected to a pinhole view with corners at θ_limit).
+An LCPF condition (k set) sees fisheye pixels and gets lcpf_field(k) on `target`; every other
+condition runs the stock model (no hooks).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import numpy as np
+
+from src.lcpf.lens import EquidistantFisheye, default_rectified_view, rectify, warp_to_fisheye
+from src.lcpf.positions import FieldFn, lcpf_field_fn
+from src.lcpf.qwen_hooks import mode_fields
+
+Pixels = Literal["clean", "fisheye", "rectified"]
+Target = Literal["vit", "llm", "both"]
+
+
+@dataclass(frozen=True)
+class FisheyeSetup:
+    theta_max_deg: float  # θ at the source corner
+    framing: Literal["corner", "contain"]
+    rectified_theta_limit_deg: float  # corners of the rectified pinhole view
+
+    def lens(self, width: int, height: int) -> EquidistantFisheye:
+        return EquidistantFisheye.from_size(width, height, self.theta_max_deg, self.framing)
+
+
+@dataclass(frozen=True)
+class Condition:
+    name: str
+    pixels: Pixels
+    k: float | None = None
+    target: Target = "both"
+
+    @property
+    def is_lcpf(self) -> bool:
+        return self.k is not None
+
+    @classmethod
+    def from_config(cls, name: str, cfg: dict[str, Any]) -> "Condition":
+        unknown = set(cfg) - {"pixels", "k", "target"}
+        if unknown:
+            raise ValueError(f"condition {name}: unknown keys {sorted(unknown)}")
+        pixels = cfg["pixels"]
+        if pixels not in ("clean", "fisheye", "rectified"):
+            raise ValueError(f"condition {name}: unknown pixels {pixels!r}")
+        k = cfg.get("k")
+        if k is not None and (pixels != "fisheye" or float(k) < 1.0):
+            raise ValueError(f"condition {name}: LCPF needs fisheye pixels and k >= 1")
+        if "target" in cfg and k is None:
+            raise ValueError(f"condition {name}: 'target' only applies to LCPF conditions")
+        target = cfg.get("target", "both")
+        if target not in ("vit", "llm", "both"):
+            raise ValueError(f"condition {name}: unknown target {target!r}")
+        return cls(name, pixels, None if k is None else float(k), target)
+
+
+def parse_conditions(cfg: dict[str, dict[str, Any]]) -> list[Condition]:
+    return [Condition.from_config(name, c) for name, c in cfg.items()]
+
+
+def condition_image(image: np.ndarray, cond: Condition, setup: FisheyeSetup) -> np.ndarray:
+    """The RGB uint8 image (H, W, 3) the model sees under `cond` (same size as the source)."""
+    if cond.pixels == "clean":
+        return image
+    height, width = image.shape[:2]
+    lens = setup.lens(width, height)
+    fisheye = warp_to_fisheye(image, lens)
+    if cond.pixels == "fisheye":
+        return fisheye
+    return rectify(fisheye, lens, default_rectified_view(lens, setup.rectified_theta_limit_deg))
+
+
+def condition_hooks(cond: Condition, image_size: tuple[int, int], setup: FisheyeSetup) -> dict[str, FieldFn | None]:
+    """position_hooks kwargs: stock for non-LCPF conditions; LCPF beyond θ_max saturates (black corners)."""
+    if not cond.is_lcpf:
+        return {"vit": None, "llm": None}
+    lens = setup.lens(*image_size)
+    return mode_fields("lcpf", cond.target, lcpf_field_fn(lens, image_size, cond.k, theta_limit=lens.theta_max))

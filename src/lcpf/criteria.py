@@ -21,5 +21,29 @@ def decide_instrument(metrics: dict[str, Any]) -> tuple[Verdict, str]:
     return "NO-GO", f"STOP, the ViT position hook is not live: {facts}"
 
 
+MAIN_MIN_GAP = 0.05  # G = Acc(clean) − Acc(fisheye) must be >= 5 pp for the test to mean anything
+MAIN_GO_RECOVERY = 0.25
+MAIN_STRONG_RECOVERY = 0.50
+MAIN_ALPHA = 0.05  # McNemar, best LCPF vs fisheye
+MAIN_NULL_BAND = 0.01  # all LCPF conditions within ±1 pp of fisheye -> NO-GO
+
+
 def decide_main(metrics: dict[str, Any]) -> tuple[Verdict, str]:
-    raise NotImplementedError("D2 main-test criteria are not implemented yet (Prompt 6).")
+    """Notebook 04 (Prompt 6). NO-GO: G < 5 pp or every LCPF condition within ±1 pp of B.
+    STRONG-GO: recovery >= 50% and p < 0.05. GO: recovery >= 25% and p < 0.05. Else BORDERLINE."""
+    gap = metrics["fisheye_gap"]["all"]["point"]
+    best = metrics["best_lcpf"]
+    recovery = metrics["recovery"]["all"]
+    p = metrics["vs_fisheye"][best]["mcnemar_p"]
+    diffs = {c: metrics["vs_fisheye"][c]["accuracy_diff"]["point"] for c in metrics["lcpf_conditions"]}
+    rec = "n/a" if recovery is None else f"{recovery:.1%}"
+    facts = f"G={gap * 100:.1f} pp, best LCPF={best} ({diffs[best] * 100:+.1f} pp vs fisheye, McNemar p={p:.3g}), recovery={rec}"
+    if gap < MAIN_MIN_GAP:
+        return "NO-GO", f"fisheye gap below {MAIN_MIN_GAP * 100:.0f} pp: {facts}"
+    if all(abs(d) <= MAIN_NULL_BAND for d in diffs.values()):
+        return "NO-GO", f"every LCPF condition within ±{MAIN_NULL_BAND * 100:.0f} pp of fisheye: {facts}"
+    if p < MAIN_ALPHA and recovery >= MAIN_STRONG_RECOVERY:
+        return "STRONG-GO", facts
+    if p < MAIN_ALPHA and recovery >= MAIN_GO_RECOVERY:
+        return "GO", facts
+    return "BORDERLINE", f"{facts}. Per Prompt 6: write (do not run) the LoRA probe script; Umair decides"

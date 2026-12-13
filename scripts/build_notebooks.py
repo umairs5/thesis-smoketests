@@ -87,8 +87,29 @@ SPECS = (
         "04_lcpf_main.ipynb",
         "lcpf_main",
         "src.lcpf.criteria:decide_main",
-        "D2 LCPF: main comparison",
-        ("Load model and benchmark", "Run baseline and LCPF", "Paired statistics"),
+        "D2 LCPF: main test, fisheye accuracy with and without lens-consistent positions",
+        (),
+        {
+            "model": "Qwen/Qwen2.5-VL-3B-Instruct",
+            "revision": "66285546d2b821cf421d4f5eb2576359d3770cd3",
+            "min_pixels": 256 * 28 * 28,
+            "max_pixels": 1280 * 28 * 28,
+            "n_cvbench": 600,  # 300 Relation + 300 Count
+            "n_whatsup": 600,  # 300 left + 300 right
+            "theta_max_deg": 80.0,
+            "framing": "contain",  # chosen 2026-12-13: whole source visible, black corners
+            "rectified_theta_limit_deg": 60.0,
+            "conditions": {
+                "A_clean": {"pixels": "clean"},
+                "B_fisheye": {"pixels": "fisheye"},
+                "C_lcpf_k1.1": {"pixels": "fisheye", "k": 1.1, "target": "both"},
+                "D_lcpf_k2": {"pixels": "fisheye", "k": 2.0, "target": "both"},
+                "E_lcpf_k2_vit": {"pixels": "fisheye", "k": 2.0, "target": "vit"},
+                "F_rectified": {"pixels": "rectified"},
+            },
+            "max_new_tokens": 8,
+            "n_bootstrap": 10000,
+        },
     ),
 )
 

@@ -6,7 +6,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from src.common.stats import bootstrap_ci, mcnemar
+from src.common.stats import bootstrap_ci, mcnemar, paired_bootstrap_diff_ci
 from src.lcpf.data import MCItem, relation_side
 
 
@@ -63,4 +63,76 @@ def instrument_metrics(
             "n_cond_only_correct": test.n_a_only,
             "n_reference_only_correct": test.n_b_only,
         }
+    return out
+
+
+def task_group(item: MCItem) -> str:
+    """Reporting group: CV-Bench task (cvbench_relation / cvbench_count) or whatsup."""
+    return f"cvbench_{item.task.lower()}" if item.benchmark == "cvbench" else item.benchmark
+
+
+def main_metrics(
+    items: list[MCItem],
+    runs: Mapping[str, Mapping[str, Mapping[str, Any]]],
+    clean: str,
+    fisheye: str,
+    lcpf: list[str],
+    n_resamples: int = 10_000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Notebook 04 analysis.
+
+    - accuracy per condition, overall and per task group (bootstrap CI, unparsable count);
+    - every condition vs `fisheye` (B): paired accuracy difference (CI) and McNemar;
+    - fisheye gap G = Acc(clean) − Acc(fisheye) (paired CI), overall and per group;
+    - best LCPF condition (highest overall accuracy) and recovery = (Acc(best) − Acc(B)) / G;
+    - damage split (replaces θ-bins: no object boxes in either benchmark): among items correct on
+      clean but wrong on fisheye, the share the best LCPF answers correctly; among items correct on
+      both, the share it gets wrong.
+    """
+    if not lcpf or any(c not in runs for c in [clean, fisheye, *lcpf]):
+        raise KeyError(f"runs must contain {clean}, {fisheye} and the LCPF conditions {lcpf}")
+    arrays = {c: condition_arrays(items, r) for c, r in runs.items()}
+    groups = {g: np.array([task_group(it) == g for it in items]) for g in sorted({task_group(it) for it in items})}
+    subsets = {"all": np.ones(len(items), dtype=bool), **groups}
+    correct = {c: corr.astype(float) for c, (_, corr) in arrays.items()}
+
+    def diff(a: str, b: str, mask: np.ndarray) -> dict[str, float]:
+        return paired_bootstrap_diff_ci(correct[a][mask], correct[b][mask], n_resamples=n_resamples, seed=seed).as_dict()
+
+    out: dict[str, Any] = {
+        "n_items": len(items),
+        "n_by_group": {g: int(m.sum()) for g, m in groups.items()},
+        "lcpf_conditions": list(lcpf),
+        "accuracy": {
+            c: {s: accuracy_summary(corr[m], pred[m], n_resamples, seed) for s, m in subsets.items()}
+            for c, (pred, corr) in arrays.items()
+        },
+        "vs_fisheye": {},
+        "fisheye_gap": {s: diff(clean, fisheye, m) for s, m in subsets.items()},
+    }
+    for cond in runs:
+        if cond == fisheye:
+            continue
+        test = mcnemar(arrays[cond][1], arrays[fisheye][1])
+        out["vs_fisheye"][cond] = {
+            "accuracy_diff": diff(cond, fisheye, subsets["all"]),
+            "mcnemar_p": test.p_value,
+            "n_cond_only_correct": test.n_a_only,
+            "n_fisheye_only_correct": test.n_b_only,
+        }
+    best = max(lcpf, key=lambda c: (correct[c].mean(), -lcpf.index(c)))
+    out["best_lcpf"] = best
+    out["recovery"] = {}
+    for s, m in subsets.items():
+        gap = correct[clean][m].mean() - correct[fisheye][m].mean()
+        out["recovery"][s] = None if gap == 0 else float((correct[best][m].mean() - correct[fisheye][m].mean()) / gap)
+    a, b, l = (arrays[c][1] for c in (clean, fisheye, best))
+    damaged, intact = a & ~b, a & b
+    out["damage_split"] = {
+        "n_damaged_by_fisheye": int(damaged.sum()),
+        "best_lcpf_fixes": None if not damaged.any() else float(l[damaged].mean()),
+        "n_intact": int(intact.sum()),
+        "best_lcpf_breaks": None if not intact.any() else float(1.0 - l[intact].mean()),
+    }
     return out

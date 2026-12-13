@@ -67,7 +67,8 @@ src/compander/  D1: curves (operator + baselines), quantize (encode/decode/D(g))
                 criteria.py (Go/No-Go decision), diagnostics (post-hoc checks of notebook 01, no verdict)
 src/lcpf/       D2: lens (fisheye warp, rectify, Kannala-Brandt, box transform), data (benchmarks,
                 prompt, letter parser, image cache), positions (the LCPF operator), qwen_hooks (RoPE
-                hooks), qwen (load/generate), instrument (metrics), criteria.py (Go/No-Go decisions)
+                hooks), qwen (load/generate), conditions (notebook 04 pixels + fields), instrument (metrics),
+                criteria.py (Go/No-Go decisions)
 notebooks/      01_compander_feature_mse, 02_compander_detection, 03_lcpf_instrument_check, 04_lcpf_main
 scripts/        build_notebooks.py, extract_summary.py, download_pascalraw.py, diagnose_compander.py,
                 attribute_compander.py (notebook 01 post-hoc diagnostics)
@@ -188,4 +189,22 @@ min_pixels = 256·28², max_pixels = 1280·28².
 
 ### D2 lcpf, notebook 04 (main test)
 
-_TBD_
+Implemented in `src/lcpf/criteria.py:decide_main` (metrics: `src/lcpf/instrument.py:main_metrics`, conditions:
+`src/lcpf/conditions.py`). 1,200 items: CV-Bench 2D 300 Relation + 300 Count, What'sUp 300 left + 300 right
+(fixed seed). Frozen Qwen2.5-VL-3B-Instruct, greedy, max_new_tokens = 8, min_pixels = 256·28², max_pixels = 1280·28²
+for every condition. Equidistant fisheye, θ_max = 80° at the source corner, framing **"contain"** (decided
+2026-12-13: whole source visible, black corners; LCPF saturates beyond θ_max).
+- Conditions: A clean pinhole; B fisheye + default positions; C LCPF k = 1.1 (ViT + LLM); D LCPF k = 2 (ViT + LLM);
+  E LCPF k = 2 (ViT only); F rectified pixels (pinhole view, corners at θ = 60°). Non-LCPF conditions run the stock
+  model (no hooks). Not run (Prompt 6 "if time allows"): k sweep, continuous vs rounded ids.
+- G = Acc(A) − Acc(B). Best LCPF = highest overall accuracy among C, D, E. Recovery = (Acc(best) − Acc(B)) / G.
+- **NO-GO**: G < 5 pp, or every LCPF condition within ±1 pp of B. **STRONG-GO**: recovery ≥ 50% and McNemar
+  (best vs B) p < 0.05. **GO**: recovery ≥ 25% and p < 0.05. Otherwise **BORDERLINE**: write (do not run) the LoRA
+  probe script (rank 16, 5k warped COCO caption/VQA samples, with vs without LCPF, ~3 L4-hours); Umair decides.
+- Reported: accuracy per condition and task group (bootstrap CI, unparsable), paired diff + McNemar of every
+  condition vs B, G and recovery per group, example images per pixel type (`<run>/examples/`).
+- θ-bins (Prompt 6) are not computed: neither benchmark has object boxes (CV-Bench 2D `bbox` is None, checked
+  2026-12-13). Reported instead: damage split, i.e. among items correct on A but wrong on B the share the best LCPF
+  answers correctly, and among items correct on both the share it gets wrong.
+- Notebook 03 result (T4, fp16, 2026-12-13): GO, ViT mirror changed 85.5% of answers, LLM mirror 0.0%. The LLM
+  image ids look inert for left/right, so D vs E is expected to be close.
