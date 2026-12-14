@@ -158,6 +158,11 @@ is a 28 x 28 pinhole view of the fisheye on the tangent plane of the slot's ray.
   slice: θ > 60° needs object boxes (none exist), so the Rectification-Drop slice (A correct, F wrong) is used. F is
   0% on that slice by construction (and the slice is selected on F's errors), so the edge condition is nearly
   automatic; the binding criterion is "within 2 pp of F overall".
+- Result (L4, bf16, run `tangent_patch_smoketest/20261213T230534Z`; A/B/F recomputed in bf16): **NO-GO**.
+  A 84.3%, B 60.2%, F 72.8% (bf16 reproduces the T4 fp16 numbers within 0.3 pp). G_grid 59.0% (−1.2 pp vs B, p = 0.29),
+  G_esa 58.3% (−1.8 pp, p = 0.10), H_lcpf 64.3% (+4.1 pp vs B, p = 9e-5; −8.5 pp vs F, p = 1e-13). Rectification-Drop
+  slice (n = 165): B 16.4%, G_grid 17.6%, G_esa 18.8%, H_lcpf 17.6%, i.e. tangent tokens recover no more than plain
+  fisheye. Locally rectified tokens alone do not help (seams cancel the unbending); LCPF on top adds +5.3 pp over G_grid.
 
 ## Coding rules
 
